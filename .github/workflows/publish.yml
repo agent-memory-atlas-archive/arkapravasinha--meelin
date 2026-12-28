@@ -1,0 +1,26 @@
+name: publish
+# Publishes the version in package.json to npm, after the tests pass on Windows, macOS and Linux.
+# Needs the repository secret NPM_TOKEN. Start it by hand, or by publishing a GitHub release tagged v<version>.
+on:
+  workflow_dispatch:
+  release: { types: [published] }
+permissions: { contents: read }
+concurrency: publish
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  npm:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, id-token: write } # id-token: npm shows which commit the package was built from
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
+      - name: The release tag must match package.json
+        if: github.event_name == 'release'
+        env: { TAG: "${{ github.event.release.tag_name }}" }
+        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: npm publish --provenance --access public --ignore-scripts
+        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
