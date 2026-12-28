@@ -309,7 +309,7 @@ async function main() {
       await indexCode(ctx).catch(() => {});
       const s = startServer(ctx, { port: f.port ? +f.port : undefined, host: f.host as string | undefined, workers: !f["no-workers"], global });
       const n = global ? WS.listWorkspaces().filter((w) => !w.missing).length : 1;
-      console.log(`${c.b("⚡ Meelin")} ${global ? `global dashboard · ${n} workspaces` : "dashboard"} ${c.cy(s.url)}\n${c.d(`AG-UI: POST ${s.url.split("?")[0]}agui · workers: ${ctx.config.workers.concurrency} · Ctrl+C to stop`)}`);
+      console.log(`${c.b("⚡ Meelin")} ${global ? `global dashboard · ${n} workspaces` : "dashboard"} ${c.cy(s.url)}\n${c.d(`AG-UI: POST ${s.url.split("?")[0]}agui · workers: ${f["no-workers"] ? "off" : ctx.config.workers.concurrency} · Ctrl+C to stop`)}`);
       if (!f["no-open"]) Bun.spawn([...(process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler"] : ["xdg-open"]), s.url], { stdout: "ignore", stderr: "ignore" });
       process.on("SIGINT", () => { s.stop(); process.exit(0); });
       return new Promise(() => {});
