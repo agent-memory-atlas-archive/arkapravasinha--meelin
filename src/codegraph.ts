@@ -18,13 +18,16 @@
  *  - Keyed by checkout root, so a task worktree gets its own up-to-date view of its own edits.
  */
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { join, dirname, extname, normalize } from "node:path";
+import { extname, posix } from "node:path";
 import { builtinModules } from "node:module";
 import type { Database } from "bun:sqlite";
 import type { Ctx } from "./config";
 import { openDb, kvGet, kvSet } from "./db";
 import { listFilesAt } from "./indexer";
 import { analyzeTypes, awaited, BUILTIN_TYPES, builtinCall, elementOf, simplify, type Chain, type Fact } from "./graphtypes";
+
+/** Paths in the graph use "/" on every system. */
+const { join, dirname, normalize } = posix;
 
 export type Lang = "ts" | "py" | "go" | "rs" | "java" | "c" | "rb";
 export type Conf = "import" | "local" | "type" | "package" | "name?";

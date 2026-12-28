@@ -21,7 +21,7 @@ for await (const chunk of Bun.stdin.stream()) {
     else if (msg.method === "tools/call") {
       const a = msg.params.arguments ?? {};
       if (msg.params.name === "echo") ok({ content: [{ type: "text", text: `echo: ${a.text}` }] });
-      else if (msg.params.name === "whoami") ok({ content: [{ type: "text", text: `key=${process.env.API_KEY ?? "none"} home=${process.env.HOME ? "set" : "unset"}` }] });
+      else if (msg.params.name === "whoami") ok({ content: [{ type: "text", text: `key=${process.env.API_KEY ?? "none"} home=${(process.env.HOME ?? process.env.USERPROFILE) ? "set" : "unset"}` }] });
       else if (msg.params.name === "add") ok({ content: [{ type: "text", text: String(a.a + a.b) }] });
       else write({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown tool" } });
     } else write({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });

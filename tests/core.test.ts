@@ -105,7 +105,7 @@ describe("safety", () => {
     expect(() => safePath(env, "../../etc/passwd")).toThrow();
     expect(() => safePath(env, ".env")).toThrow();
     expect(() => safePath(env, ".git/config", true)).toThrow();
-    expect(safePath(env, "src/a.ts")).toContain("src/a.ts");
+    expect(safePath(env, "src/a.ts")).toBe(join(ctx.root, "src", "a.ts"));
   });
 
   test("dangerous shell patterns are refused (pure check, nothing executed)", () => {

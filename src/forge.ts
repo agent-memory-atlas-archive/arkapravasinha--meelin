@@ -91,14 +91,21 @@ export function staticGate(p: ToolProposal): GateReport {
 
 export function sandboxAvailable(): "macos" | "bwrap" | null {
   if (platform() === "darwin" && existsSync("/usr/bin/sandbox-exec")) return "macos";
-  if (platform() === "linux" && Bun.which("bwrap")) return "bwrap";
+  if (platform() === "linux" && bwrapWorks()) return "bwrap";
   return null;
+}
+let bwrapOk: boolean | undefined;
+/** Installed is not enough: Ubuntu 24.04 and many containers do not let it create namespaces. */
+function bwrapWorks(): boolean {
+  if (bwrapOk !== undefined) return bwrapOk;
+  if (!Bun.which("bwrap")) return (bwrapOk = false);
+  return (bwrapOk = Bun.spawnSync(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0);
 }
 
 function sbString(s: string) { return JSON.stringify(s); }
 
 /** Wrap argv so the process can only touch what its capabilities allow. */
-export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx: Ctx): string[] {
+export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx: Ctx, toolDir?: string): string[] {
   if (!ctx.config.forge.sandbox || !sandboxAvailable()) throw new Error("Forged tools require an enabled OS sandbox");
   const kind = sandboxAvailable();
   const home = homedir();
@@ -117,8 +124,10 @@ export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx
   if (kind === "bwrap") {
     return [
       "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-      ...(caps.includes("write") ? ["--bind", cwd, cwd, "--ro-bind", join(cwd, ".git"), join(cwd, ".git")] : []),
-      "--tmpfs", join(home, ".ssh"), "--tmpfs", join(home, ".aws"),
+      // The project and the script may themselves be in /tmp, which is empty in here: show those two again.
+      ...(caps.includes("write") ? ["--bind", cwd, cwd, ...[".git", ".myelin"].map((d) => join(cwd, d)).filter((d) => existsSync(d)).flatMap((d) => ["--ro-bind", d, d])] : ["--ro-bind", cwd, cwd]),
+      ...(toolDir ? ["--ro-bind", toolDir, toolDir] : []),
+      ...[".ssh", ".aws", ".config/gcloud", ".kube", ".gnupg"].map((d) => join(home, d)).filter((d) => existsSync(d)).flatMap((d) => ["--tmpfs", d]),
       ...(caps.includes("net") ? [] : ["--unshare-net"]),
       "--die-with-parent", "--chdir", cwd, ...argv,
     ];
@@ -143,7 +152,7 @@ export async function execTool(
   const str = (v: any) => (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
   const positional = order.filter((k) => a[k] !== undefined).map((k) => str(a[k]));
   const argEnv = Object.fromEntries(Object.entries(a).map(([k, v]) => [`ARG_${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`, str(v)]));
-  const argv = sandboxArgv([...interpreter(spec.language, join(dir, `run.${EXT[spec.language]}`)), ...positional], spec.capabilities, cwd, ctx);
+  const argv = sandboxArgv([...interpreter(spec.language, join(dir, `run.${EXT[spec.language]}`)), ...positional], spec.capabilities, cwd, ctx, dir);
   const proc = Bun.spawn(argv, { cwd, env: { ...scrubbedEnv(), ...argEnv, MYELIN_ARGS: JSON.stringify(a), MYELIN_TOOL: "1" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   proc.stdin.write(JSON.stringify(args ?? {}));
   proc.stdin.end();

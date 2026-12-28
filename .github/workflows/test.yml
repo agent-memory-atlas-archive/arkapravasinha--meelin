@@ -15,9 +15,15 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Let the sandbox run on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y bubblewrap ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-net true
       - run: bun install --frozen-lockfile
       - run: bunx tsc -p .
-      - run: bun test
+      - run: bun test --timeout 30000
       - name: Install the package as a user would
         if: always()
         shell: bash

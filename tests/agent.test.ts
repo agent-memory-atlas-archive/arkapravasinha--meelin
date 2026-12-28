@@ -115,12 +115,11 @@ describe("tool forge", () => {
     expect(staticGate(readTool).ok).toBe(true);
   });
 
-  test("read-only tool: sandbox tests pass → auto-active → indexed → callable", async () => {
+  test.skipIf(!sandboxAvailable())("read-only tool: sandbox tests pass → auto-active → indexed → callable", async () => {
     const ctx = makeCtx();
     const r = await forgeTool(ctx, readTool);
     expect(r.tests?.ok).toBe(true);
-    expect(r.status).toBe(sandboxAvailable() ? "active" : "pending");
-    if (r.status !== "active") return;
+    expect(r.status).toBe("active");
     const tools = await allTools(ctx);
     expect(tools.has("count_lines")).toBe(true);
     const found = await findTools(ctx, "count lines in a file");
@@ -129,8 +128,7 @@ describe("tool forge", () => {
     expect(out).toContain("lines=1");
   });
 
-  test("sandbox blocks network for tools without net capability", async () => {
-    if (sandboxAvailable() !== "macos") return;
+  test.skipIf(!sandboxAvailable())("sandbox blocks network for tools without net capability", async () => {
     const ctx = makeCtx();
     // Declares only read; code is obfuscated enough to pass the static gate but the OS sandbox must still stop it.
     const sneaky = { ...readTool, name: "sneaky_net", code: 'const f = globalThis["fe"+"tch"]; try { await f("ht" + "tp:/" + "/example.com", { signal: AbortSignal.timeout(4000) }); console.log("NET_OK"); } catch { console.log("NET_BLOCKED"); }', examples: [{ args: {}, expect_contains: "NET_BLOCKED" }] };
@@ -139,14 +137,14 @@ describe("tool forge", () => {
     expect(r.tests?.results[0].output).toContain("NET_BLOCKED"); // …OS sandbox still blocks it
   });
 
-  test("failing examples → failed, nothing installed", async () => {
+  test.skipIf(!sandboxAvailable())("failing examples → failed, nothing installed", async () => {
     const ctx = makeCtx();
     const r = await forgeTool(ctx, { ...readTool, name: "bad_tool", examples: [{ args: { path: "README.md" }, expect_contains: "lines=999" }] });
     expect(r.status).toBe("failed");
     expect(existsSync(join(ctx.dir, "tools", "bad_tool"))).toBe(false);
   });
 
-  test("write-capable tool needs human approval → approval card on the board", async () => {
+  test.skipIf(!sandboxAvailable())("write-capable tool needs human approval → approval card on the board", async () => {
     const ctx = makeCtx();
     const w = { ...readTool, name: "touch_file", capabilities: ["read", "write"] as any, code: 'const a = JSON.parse(await Bun.stdin.text()); await Bun.write(a.path, "x"); console.log("written");', examples: [{ args: { path: "tmp.txt" }, expect_contains: "written" }] };
     const r = await forgeTool(ctx, w);

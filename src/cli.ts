@@ -218,7 +218,7 @@ async function doctor(ctx: Ctx) {
   ok(!!Bun.which("git"), "git", "install git");
   if (WINDOWS) ok(!!gitBash(), "Git Bash for shell commands", "winget install Git.Git (without it PowerShell is used)");
   ok(!!Bun.which("rg"), "ripgrep (faster grep)", WINDOWS ? "winget install BurntSushi.ripgrep.MSVC" : "brew install ripgrep");
-  ok(!!sandboxAvailable(), `OS sandbox for forged tools (${sandboxAvailable() ?? "none"})`, WINDOWS ? "not available on Windows: agents cannot build their own tools there" : "Linux: install bubblewrap (bwrap)");
+  ok(!!sandboxAvailable(), `OS sandbox for forged tools (${sandboxAvailable() ?? "none"})`, WINDOWS ? "not available on Windows: agents cannot build their own tools there" : "Linux: install bubblewrap (bwrap) and allow it to use user namespaces");
   console.log(c.b("\nWorkspace"));
   ok(existsSync(join(ctx.root, ".git")), `git repo at ${ctx.root}`, "worktree isolation needs git");
   const db = openDb(ctx);

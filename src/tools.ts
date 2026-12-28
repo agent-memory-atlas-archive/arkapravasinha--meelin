@@ -266,7 +266,7 @@ export const BUILTIN: Tool[] = [
       }, ["pattern"]),
     },
     async run(a, env) {
-      const dir = safePath(env, a.path ?? ".");
+      const dir = slashed(safePath(env, a.path ?? "."));
       const limit = Math.min(Math.max(1, a.limit ?? 80), 1000);
       const rg = Bun.which("rg");
       const mode = a.mode ?? "content";

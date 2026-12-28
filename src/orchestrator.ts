@@ -26,7 +26,10 @@ async function git(cwd: string, ...args: string[]) {
 async function commitChanges(cwd: string, task: Task) {
   await git(cwd, "add", "-A", "--", ".", ":(exclude).myelin");
   if ((await git(cwd, "diff", "--cached", "--name-only")).trim())
-    await git(cwd, "commit", "-qm", `MY-${task.id}: ${task.title}`);
+{
+    const named = await git(cwd, "config", "user.email").catch(() => ""); // no git identity on this computer: commit as Myelin
+    await git(cwd, ...(named.trim() ? [] : ["-c", "user.name=myelin", "-c", "user.email=myelin@localhost"]), "commit", "-qm", `MY-${task.id}: ${task.title}`);
+  }
 }
 
 function isGit(root: string) { return existsSync(join(root, ".git")); }

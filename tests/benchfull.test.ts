@@ -145,7 +145,7 @@ test("the scripted model gives the same orders in both chat formats", async () =
   const oa = (n: number) => Array(n).fill({ role: "assistant", tool_calls: [{}] }), an = (n: number) => Array(n).fill({ role: "assistant", content: [{ type: "tool_use" }] });
   expect((await post("/v1/chat/completions", oa(0))).choices[0].message.tool_calls[0].function).toEqual({ name: "bash", arguments: '{"command":"echo ok"}' });
   expect((await post("/v1/chat/completions", oa(1))).choices[0].message.tool_calls[0].function.name).toBe("write_file");
-  expect((await post("/v1/messages", an(1))).content[0].input).toEqual({ file_path: "/r/a.txt", content: "x" });
+  expect((await post("/v1/messages", an(1))).content[0].input).toEqual({ file_path: join("/r", "a.txt"), content: "x" });
   expect((await post("/v1/chat/completions", oa(2))).choices[0].message.content).toBe("end");
   expect((await post("/v1/messages", an(2))).content).toEqual([{ type: "text", text: "end" }]);
   expect(m.requests.length).toBe(5);

@@ -7,6 +7,7 @@ import { applyUnifiedDiff, privateAddress, assertPublicUrl, htmlToText } from ".
 import { mapPoint, computerTools } from "../src/computer";
 import { decide, matches } from "../src/approvals";
 import { runAgent } from "../src/agent";
+import { sandboxAvailable } from "../src/forge";
 import { aliasName } from "../src/platform";
 
 afterEach(resetModel);
@@ -106,7 +107,7 @@ describe("computer control", () => {
 });
 
 describe("forge contract", () => {
-  test("shell tools get args positionally and as ARG_ env vars; aliases and failures are explained", async () => {
+  test.skipIf(!sandboxAvailable())("shell tools get args positionally and as ARG_ env vars; aliases and failures are explained", async () => {
     const { forgeTool } = await import("../src/forge");
     const ctx = makeCtx({ "src/a.ts": "// TODO one\n// TODO two\n", "src/b.ts": "// TODO three\n" });
     const base = { description: "count TODOs per file", parameters: { directory: { type: "string" } }, capabilities: ["read"] as any, language: "bash" as any };

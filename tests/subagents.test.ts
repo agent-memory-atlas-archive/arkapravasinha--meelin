@@ -77,7 +77,7 @@ describe("parallel helpers", () => {
       return { text: `${p} finished` };
     });
     const r = await runAgent(ctx, { prompt: "go" });
-    const read = (f: string) => readFileSync(join(ctx.root, f), "utf8");
+    const read = (f: string) => readFileSync(join(ctx.root, f), "utf8").replaceAll("\r\n", "\n"); // git writes the line endings the user configured
     expect(toolText(r)).toContain("Changes applied to the workspace: a.txt, made-A.txt");
     expect([read("a.txt"), read("b.txt"), read("made-A.txt"), read("made-B.txt")]).toEqual(["changed by A\n", "changed by B\n", "A", "B"]);
     expect(seen.A).toContain("one, edited");
@@ -97,7 +97,7 @@ describe("parallel helpers", () => {
       return [{ toolCalls: [call("read_file", { path: "a.txt" })] }, write("a.txt", `${p}\n`), write(`only-${p}.txt`, p), { text: "ok" }][turn];
     });
     const out = toolText(await runAgent(ctx, { prompt: "go" }));
-    expect(readFileSync(join(ctx.root, "a.txt"), "utf8")).toBe("A\n");
+    expect(readFileSync(join(ctx.root, "a.txt"), "utf8").replace("\r", "")).toBe("A\n");
     expect(existsSync(join(ctx.root, "only-B.txt"))).toBe(false); // whole patch or nothing
     expect(out).toContain("Changes NOT applied: it conflicts");
     expect(out).toContain("+B");
