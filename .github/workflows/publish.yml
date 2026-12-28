@@ -1,26 +1,84 @@
 name: publish
-# Publishes the version in package.json to npm, after the tests pass on Windows, macOS and Linux.
-# Needs the repository secret NPM_TOKEN. Start it by hand, or by publishing a GitHub release tagged v<version>.
+# Every push to main: test on Windows, macOS and Linux, publish the results, and if users would notice the change,
+# release it: next version, changelog, git tag, GitHub release, npm. See docs/RELEASING.md. Needs the secret NPM_TOKEN.
 on:
+  push: { branches: [main] }
   workflow_dispatch:
-  release: { types: [published] }
+    inputs:
+      bump:
+        description: "Version to release. auto decides from the commits"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
 permissions: { contents: read }
 concurrency: publish
 jobs:
   test:
     uses: ./.github/workflows/test.yml
-  npm:
+  release:
     needs: test
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: read, id-token: write } # id-token: npm shows which commit the package was built from
+    permissions: { contents: write, id-token: write } # write: tag and release. id-token: npm shows which commit it was built from
+    outputs: { action: "${{ steps.plan.outputs.action }}", version: "${{ steps.plan.outputs.version }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
-      - name: The release tag must match package.json
-        if: github.event_name == 'release'
-        env: { TAG: "${{ github.event.release.tag_name }}" }
-        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
-      - run: npm publish --provenance --access public --ignore-scripts
-        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
+      - id: plan
+        env: { BUMP: "${{ inputs.bump || 'auto' }}" }
+        run: bun scripts/release.ts plan "$BUMP"
+      - uses: actions/download-artifact@v4
+        if: steps.plan.outputs.action != 'none'
+        with: { pattern: "tests-*", path: results, merge-multiple: true }
+      - name: Set the version, commit and tag
+        if: steps.plan.outputs.action == 'release'
+        env: { VERSION: "${{ steps.plan.outputs.version }}" }
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+          bun scripts/release.ts write "$VERSION" > /dev/null
+          git add package.json CHANGELOG.md
+          git commit -m "Release v$VERSION"
+          git tag "v$VERSION"
+          # Fails if main has moved on meanwhile. Nothing is released then; the run for the newer commit does it.
+          git push --atomic origin HEAD:main "v$VERSION"
+      - name: Publish to npm
+        if: steps.plan.outputs.action != 'none'
+        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}", VERSION: "${{ steps.plan.outputs.version }}" }
+        run: |
+          git checkout -q "v$VERSION"
+          npm publish --provenance --access public --ignore-scripts
+      - name: GitHub release with the test results
+        if: steps.plan.outputs.action != 'none'
+        env: { GH_TOKEN: "${{ github.token }}", VERSION: "${{ steps.plan.outputs.version }}" }
+        run: |
+          awk -v v="## $VERSION " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          printf '\n### Tests\n\n' >> notes.md
+          git checkout -q "$GITHUB_SHA"
+          bun scripts/test-report.ts results/*.xml >> notes.md
+          gh release view "v$VERSION" > /dev/null 2>&1 || gh release create "v$VERSION" --verify-tag --title "Meelin $VERSION" --notes-file notes.md results/*.xml
+  installed:
+    needs: release
+    if: needs.release.outputs.action != 'none'
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install from npm and use it
+        shell: bash
+        env: { VERSION: "${{ needs.release.outputs.version }}" }
+        run: |
+          for i in 1 2 3 4 5 6; do npm install -g "meelin@$VERSION" && break; sleep 20; done # npm needs a moment to show a new version
+          test "$(meelin --version)" = "$VERSION"
+          mkdir try && cd try && git init -q
+          echo 'export function hello() { return 1 }' > a.ts
+          meelin index
+          meelin search hello | grep a.ts

@@ -1,8 +1,7 @@
 name: test
 on:
-  push: { branches: [main] }
   pull_request:
-  workflow_call:
+  workflow_call: # publish.yml runs this for every push to main
 permissions: { contents: read }
 jobs:
   test:
@@ -24,7 +23,14 @@ jobs:
           bwrap --ro-bind / / --unshare-net true
       - run: bun install --frozen-lockfile
       - run: bunx tsc -p .
-      - run: bun test --timeout 30000
+      - run: bun test --timeout 30000 --reporter=junit --reporter-outfile=tests-${{ matrix.os }}.xml
+      - name: Show the test results on the run page
+        if: always()
+        shell: bash
+        run: bun scripts/test-report.ts "tests-${{ matrix.os }}.xml" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "tests-${{ matrix.os }}", path: "tests-${{ matrix.os }}.xml", if-no-files-found: ignore }
       - name: Install the package as a user would
         if: always()
         shell: bash

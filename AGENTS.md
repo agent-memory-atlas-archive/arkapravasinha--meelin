@@ -7,4 +7,5 @@
 - All agent events are AG-UI events (`src/agent.ts`). New features emit through `emit()` so dashboard, notifications and traces see them.
 - Must work on Windows: paths through `src/platform.ts`, no `sh`, `rm`, `cp` or `mkdir` commands in our own code.
 - Layout: providers/presets · indexer/search · brain (memory graph) · tools/toolindex · forge · agent/trace · tasks/orchestrator · subagents · agentsmd · connectors · study/evolve/uiadvisor · server/web · mcp · cli · eval.
+- Releases are automatic on push to `main`; the commit message decides the version (`feat:`, `fix:`, `docs:` …), see docs/RELEASING.md. Never edit the version by hand.
 - Evals: `meelin eval --repeat 2` scored by docs/RUBRIC.md; regressions in score or safety block a release.

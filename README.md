@@ -109,7 +109,7 @@ Permission rules (allow, ask, deny) with a human in the loop (dashboard, CLI, AG
 ## Connectors
 `.meelin/config.json` → `connectors.jira {baseUrl,emailEnv,tokenEnv,jql,importTasks}`, `email {dir}` (.eml/.mbox), `meetings {dir}` (.vtt/.srt/.txt/.md; decisions become memories, action items become backlog cards).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BENCHMARK.md](docs/BENCHMARK.md) and [docs/RUBRIC.md](docs/RUBRIC.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BENCHMARK.md](docs/BENCHMARK.md), [docs/RELEASING.md](docs/RELEASING.md) and [docs/RUBRIC.md](docs/RUBRIC.md).
 
 ## License
 
