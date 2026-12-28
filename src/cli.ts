@@ -11,8 +11,8 @@ import { runAgent, type AgUiEvent } from "./agent";
 import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
 import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
 import { drain } from "./orchestrator";
-import { listApprovals, resolveApproval } from "./approvals";
-import { listForged, setToolStatus, rollbackTool, listSkills } from "./forge";
+import { listApprovals, resolveApproval, personOnly } from "./approvals";
+import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, toolSource, listSkills, type Home } from "./forge";
 import { PRESETS, detectProviders } from "./presets";
 import { listModels, parseRef, pingModel, providerConfig } from "./providers";
 import { syncAll } from "./connectors";
@@ -60,7 +60,9 @@ ${c.b("Brain")}
   meelin sync [jira|email|meetings]   meelin study [--all]   meelin reflect   meelin evolve
 
 ${c.b("Self-improvement")}
-  meelin forge ls|approve <tool>|reject <tool>|rollback <tool>     meelin skills
+  meelin forge ls|show|approve|reject|disable|rollback <tool>      meelin skills
+  meelin forge keep <tool> global|workspace    use it in every repo, or only here (skills keep <skill> …)
+  meelin forge use-global on|off               use or ignore your global tools in this repo
   meelin trace <sessionId> | trace stats     meelin tune show|reset
   meelin eval [--repeat N] [--only id] [--suite file.json]
 
@@ -246,12 +248,15 @@ async function doctor(ctx: Ctx) {
   console.log(c.d(`  approval=${ctx.config.approval} · ask rules=${ctx.config.permissions.ask.length} · computer=${ctx.config.computer.enabled ? "on" : "off"} · html panels need approval`));
 }
 
+const home = (v?: string): Home => { if (v === "global" || v === "workspace") return v; throw new Error("say where: global or workspace"); };
+
 /* ------------------------------------------------------------------ main */
 async function main() {
   const [cmd = "chat", ...rest] = process.argv.slice(2);
   const { pos, f } = flags(rest);
   if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP);
   if (cmd === "--version" || cmd === "-v" || cmd === "version") return console.log(VERSION);
+  if (process.env.MEELIN_AGENT && personOnly(cmd, pos)) throw new Error(`"meelin ${[cmd, pos[0]].filter(Boolean).join(" ")}" is for a person, not an agent. Ask the user to run it.`);
   const ctx = loadCtx();
   const WS = await import("./workspaces");
   WS.registerWorkspace(ctx.root); // every repo you use Meelin in is known to the global dashboard and brain connections
@@ -259,6 +264,16 @@ async function main() {
   switch (cmd) {
     case "init": case "setup": return setup(ctx);
     case "doctor": return doctor(ctx);
+    case "update": case "upgrade": {
+      const U = await import("./update"), latest = await U.latestVersion(), plan = U.thisPlan();
+      if (!U.newer(latest, VERSION)) return console.log(`Meelin ${VERSION} is the newest version`);
+      const mine = `${listForged(ctx).length} tools and ${listSkills(ctx).length} skills`;
+      console.log(`Meelin ${VERSION} → ${latest}\n${c.d(`${mine} here stay: they are kept in ${ctx.dir} and ${globalDir()}, never in the program folder`)}`);
+      if (f.check) return;
+      if (!plan.run) return console.log(`Run this in a new terminal:\n  ${plan.tell}`);
+      if (Bun.spawnSync(plan.run, { stdio: ["inherit", "inherit", "inherit"] }).exitCode !== 0) { process.exitCode = 1; return console.log(`The update did not work. Run it yourself: ${plan.tell}`); }
+      return console.log("Updated. Restart a running `meelin serve` to use it.");
+    }
     case "chat": return chatRepl(ctx, String(f.role ?? "default"));
     case "run": {
       const r = await runAgent(ctx, { prompt: pos.join(" "), role: (f.role as any) ?? "default", onEvent: printer(), ask: confirmTty });
@@ -380,13 +395,23 @@ async function main() {
     case "evolve": return console.log(JSON.stringify({ evolve: await evolve(ctx), trajectory: analyzeTrajectories(ctx).actions }, null, 2));
     case "forge": {
       const [sub, name] = pos;
-      if (sub === "approve") { setToolStatus(ctx, name, "active"); return console.log(`${name} active`); }
-      if (sub === "reject") { setToolStatus(ctx, name, "rejected"); return console.log(`${name} rejected`); }
-      if (sub === "disable") { setToolStatus(ctx, name, "disabled"); return console.log(`${name} disabled`); }
+      if (sub === "keep") { const v = moveTool(ctx, name, home(pos[2])); return console.log(pos[2] === "global" ? `${name} v${v.version} is now in your Meelin home: every workspace can use it` : `${name} v${v.version} is now kept in this repo only`); }
+      if (sub === "use-global") {
+        if (!["on", "off"].includes(name)) throw new Error("use: meelin forge use-global on|off");
+        const { saveConfig } = await import("./configapi");
+        saveConfig(ctx, { ...ctx.config, forge: { ...ctx.config.forge, useGlobal: name === "on" } }, "cli");
+        return console.log(`global tools and skills are ${name} in this workspace`);
+      }
+      if (sub === "show") return console.log(toolSource(ctx, name));
+      if (sub === "approve") { setToolStatus(ctx, name, "active", !!f.global); return console.log(`${name} active`); }
+      if (sub === "reject") { setToolStatus(ctx, name, "rejected"); const t = listForged(ctx).find((t) => t.name === name); return console.log(t?.status === "active" ? `${name}: new version rejected, v${t.version} stays in use` : `${name} rejected`); }
+      if (sub === "disable") { setToolStatus(ctx, name, "disabled", !!f.global); return console.log(`${name} disabled`); }
       if (sub === "rollback") { rollbackTool(ctx, name); return console.log(`${name} rolled back`); }
-      return console.log(listForged(ctx).map((t) => `${t.name.padEnd(24)} v${t.version} ${t.status.padEnd(9)} [${t.capabilities.join(",")}] runs=${t.stats.n} ok=${t.stats.ok}`).join("\n") || "no forged tools");
+      return console.log(listForged(ctx).map((t) => `${t.name.padEnd(24)} v${t.version} ${t.status.padEnd(9)} ${t.home.padEnd(9)} [${t.capabilities.join(",")}] runs=${t.stats.n} ok=${t.stats.ok}${t.candidate ? c.y(`  v${t.candidate.version} waits for approval`) : ""}`).join("\n") || "no forged tools");
     }
-    case "skills": return console.log(listSkills(ctx).map((s) => `${s.name.padEnd(28)} v${s.version} ${s.status.padEnd(8)} ${s.description}`).join("\n") || "no skills");
+    case "skills":
+      if (pos[0] === "keep") { moveSkill(ctx, pos[1], home(pos[2])); return console.log(`${pos[1]} is now kept in ${pos[2] === "global" ? "your Meelin home, for every workspace" : "this repo"}`); }
+      return console.log(listSkills(ctx).map((s) => `${s.name.padEnd(28)} v${s.version} ${s.status.padEnd(8)} ${(s.home ?? "").padEnd(9)} ${s.description}`).join("\n") || "no skills");
     case "trace": {
       if (pos[0] === "stats" || !pos[0]) return console.log(JSON.stringify(trajectoryStats(ctx), null, 2));
       for (const s of sessionTrace(ctx, +pos[0])) console.log(`${String(s.ms ?? "?").padStart(6)}ms ${s.ok === 0 ? c.r("✗") : c.g("✓")} ${s.name.padEnd(22)} ${c.d(JSON.stringify(s.attrs).slice(0, 120))}`);

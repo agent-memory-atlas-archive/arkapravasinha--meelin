@@ -80,6 +80,7 @@ export function scrubbedEnv(): Record<string, string> {
     if (/KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k)) continue;
     out[k] = v;
   }
+  out.MEELIN_AGENT = "1"; // what agents start knows it: the CLI then refuses commands that only a person may give
   return out;
 }
 
@@ -415,7 +416,7 @@ export const BUILTIN: Tool[] = [
     spec: {
       name: "forge_tool",
       description:
-        "Create (or update) a reusable tool for future sessions. It is statically checked, run in a sandbox against your examples, and activated only if tests pass and policy/human approves.\n" +
+        "Create a reusable tool for future sessions, or extend one: read it with tool_source and forge it again under the same name. It is statically checked, run in a sandbox against your examples, and activated only if tests pass and policy/human approves.\n" +
         "Contract: the script gets its args as JSON on stdin, as env vars ARG_<NAME> (e.g. ARG_DIRECTORY), and as positional $1 $2 … in `parameters` order; cwd is the repo root; print the result to stdout and exit 0.\n" +
         "parameters must be a JSON schema: {\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"}}}.\n" +
         "Example sh code: dir=\"${ARG_DIRECTORY:-.}\"; grep -rc TODO \"$dir\" | grep -v ':0$'\n" +
@@ -438,6 +439,14 @@ export const BUILTIN: Tool[] = [
       const r = await forgeTool(env.ctx, { ...a, author: `${env.role}:session:${env.sessionId}` });
       if (r.status === "active") env.active.add(r.name); // callable from the next step on
       return JSON.stringify(r, null, 2);
+    },
+  },
+  {
+    caps: ["read"], tags: ["forge", "extend tool", "improve tool", "source", "self-improve"],
+    spec: { name: "tool_source", description: "Read the code, parameters and tests of a forged tool. Use it before improving one: call forge_tool with the same name and the changed code.", parameters: obj({ name: { type: "string" } }, ["name"]) },
+    async run(a, env) {
+      const { toolSource } = await import("./forge");
+      return toolSource(env.ctx, String(a.name ?? ""));
     },
   },
   {
@@ -510,6 +519,7 @@ export const BUILTIN: Tool[] = [
   },
 ];
 
+export const OWN = "my_";
 /** All tools: built-ins + active forged tools. */
 export async function allTools(ctx: Ctx): Promise<Map<string, Tool>> {
   const { forgedTools } = await import("./forge");
@@ -519,7 +529,12 @@ export async function allTools(ctx: Ctx): Promise<Map<string, Tool>> {
   for (const t of CODE_TOOLS) m.set(t.spec.name, t);
   const { GUIDE_TOOL } = await import("./agentsmd");
   m.set(GUIDE_TOOL.spec.name, GUIDE_TOOL);
-  for (const t of forgedTools(ctx)) if (!m.has(t.spec.name)) m.set(t.spec.name, t);
+  // A newer Meelin may bring a built-in with the name of a tool the user already has: theirs stays, as my_<name>.
+  const off = ctx.config.agent.disabledTools ?? [];
+  for (const t of forgedTools(ctx)) {
+    const name = m.has(t.spec.name) ? OWN + t.spec.name : t.spec.name;
+    if (!m.has(name) && !off.includes(t.spec.name)) m.set(name, { ...t, spec: { ...t.spec, name } });
+  }
   const { mcpTools } = await import("./mcpclient");
   for (const t of mcpTools(ctx)) if (!m.has(t.spec.name)) m.set(t.spec.name, t);
   if (ctx.config.computer.enabled) {

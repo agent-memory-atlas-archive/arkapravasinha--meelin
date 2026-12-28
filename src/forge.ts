@@ -3,14 +3,17 @@
  *
  *   propose → static gate → sandbox tests → policy/human approval → active → telemetry → auto-disable
  *
- * Tools live in .meelin/tools/<name>/{tool.json, run.<ext>} (+ v<N>/ history).
+ * Tools live in .meelin/tools/<name>/{tool.json, run.<ext>} (+ v<N>/ history, next/ = a version waiting for approval).
  * Skills live in .meelin/skills/<name>/SKILL.md (frontmatter: name, description, status, version, author).
+ * A person can keep either in the Meelin home instead (tools/, skills/, with its own brain.db), for every workspace.
+ * Nothing is ever kept inside the installed package, so updating Meelin cannot touch it.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, platform } from "node:os";
 import { join } from "node:path";
 import type { Ctx } from "./config";
 import { openDb, emit, kvGet, kvSet } from "./db";
+import { globalCtx } from "./brain";
 import type { Capability, Tool, ToolEnv } from "./tools";
 import { BUILTIN, scrubbedEnv } from "./tools";
 
@@ -168,6 +171,36 @@ export async function execTool(
 
 function toolsDir(ctx: Ctx) { return join(ctx.dir, "tools"); }
 
+export type Home = "workspace" | "global";
+const toolRow = (ctx: Ctx, name: string) => openDb(ctx).query("SELECT * FROM forged_tools WHERE name=? AND status!='moved'").get(name) as any;
+/** Where a tool is kept. A workspace's own version wins over a global one with the same name. */
+function whereTool(ctx: Ctx, name: string): { home: Home; at: Ctx; row: any } | null {
+  const own = toolRow(ctx, name), g = globalCtx(ctx);
+  if (own) return { home: "workspace", at: ctx, row: own };
+  const shared = g && toolRow(g, name);
+  return shared ? { home: "global", at: g!, row: shared } : null;
+}
+
+/** Global tools and skills that are switched off in this workspace only. */
+const offHere = (ctx: Ctx): string[] => JSON.parse(kvGet(openDb(ctx), "forge.off") ?? "[]");
+function switchHere(ctx: Ctx, key: string, on: boolean) {
+  kvSet(openDb(ctx), "forge.off", JSON.stringify([...new Set([...offHere(ctx).filter((k) => k !== key), ...(on ? [] : [key])])]));
+}
+
+/** Copy one version's files between folders; version folders stay where they are. */
+const isVersion = (f: string) => /^(v\d+|next)$/.test(f);
+function putFiles(from: string, to: string) {
+  mkdirSync(to, { recursive: true });
+  for (const f of readdirSync(to)) if (!isVersion(f)) rmSync(join(to, f), { recursive: true });
+  for (const f of readdirSync(from)) if (!isVersion(f)) cpSync(join(from, f), join(to, f), { recursive: true });
+}
+/** Install a version over the current one, which is kept in v<N>/. */
+function install(from: string, dir: string, current?: number) {
+  if (current && existsSync(join(dir, "tool.json"))) putFiles(dir, join(dir, `v${current}`));
+  putFiles(from, dir);
+}
+const closeCard = (ctx: Ctx, name: string) => openDb(ctx).query("UPDATE tasks SET status='done', updated_at=unixepoch() WHERE status='review' AND external_ref LIKE ?").run(`forge-approve:${name}:v%`);
+
 export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: string; status: string; version: number; gate: GateReport; tests?: TestReport; next: string }> {
   const db = openDb(ctx);
   const gate = staticGate(p);
@@ -175,7 +208,7 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
     gate.ok = false;
     gate.problems.push("Cannot test generated code without an enabled OS sandbox");
   }
-  const prev = db.query("SELECT version FROM forged_tools WHERE name=?").get(p.name) as any;
+  const prev = toolRow(ctx, p.name) ?? whereTool(ctx, p.name)?.row;
   const version = (prev?.version ?? 0) + 1;
   if (!gate.ok) {
     emit(db, "forge.rejected", { name: p.name, problems: gate.problems });
@@ -215,27 +248,23 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
     status = readonly && ctx.config.forge.autoApproveReadonly && tests.sandboxed ? "active" : "pending";
   }
 
-  // Install (keeping history) only if tests passed.
+  // Install (keeping history) only if tests passed. An approved version stays in use until a person approves its successor.
+  const own = toolRow(ctx, p.name), waiting = status === "pending" && own?.status === "active";
+  const report = JSON.stringify({ gate, tests });
   if (tests.ok) {
     const dir = join(toolsDir(ctx), p.name);
-    if (existsSync(join(dir, "tool.json")) && prev) {
-      const hist = join(dir, `v${prev.version}`);
-      mkdirSync(hist, { recursive: true });
-      for (const f of readdirSync(dir)) if (!/^v\d+$/.test(f)) cpSync(join(dir, f), join(hist, f));
-      for (const f of readdirSync(dir)) if (f.startsWith("run.")) rmSync(join(dir, f));
-    }
-    mkdirSync(dir, { recursive: true });
-    cpSync(join(stage, "tool.json"), join(dir, "tool.json"));
-    cpSync(join(stage, `run.${EXT[p.language]}`), join(dir, `run.${EXT[p.language]}`));
+    if (waiting) putFiles(stage, join(dir, "next"));
+    else { install(stage, dir, own?.version); rmSync(join(dir, "next"), { recursive: true, force: true }); }
   }
   rmSync(stage, { recursive: true, force: true });
 
   // A failed update must leave the installed version and its permissions intact.
-  if (tests.ok || !prev) db.query(
+  if (waiting) db.query("UPDATE forged_tools SET candidate=?, updated_at=unixepoch() WHERE name=?").run(JSON.stringify({ version, capabilities: p.capabilities, spec, report: JSON.parse(report), author: p.author ?? null }), p.name);
+  else if (tests.ok || !prev) db.query(
     `INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author) VALUES (?,?,?,?,?,?,?)
      ON CONFLICT(name) DO UPDATE SET version=excluded.version, status=excluded.status, capabilities=excluded.capabilities,
-       spec=excluded.spec, report=excluded.report, author=excluded.author, updated_at=unixepoch()`,
-  ).run(p.name, tests.ok ? version : prev?.version ?? 0, status, JSON.stringify(p.capabilities), JSON.stringify(spec), JSON.stringify({ gate, tests }), p.author ?? null);
+       spec=excluded.spec, report=excluded.report, author=excluded.author, candidate=NULL, updated_at=unixepoch()`,
+  ).run(p.name, tests.ok ? version : prev?.version ?? 0, status, JSON.stringify(p.capabilities), JSON.stringify(spec), report, p.author ?? null);
 
   if (status === "pending") {
     const { createTask } = await import("./tasks");
@@ -250,7 +279,7 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   emit(db, `forge.${status}`, { name: p.name, version });
   const next = {
     active: "Tool is live and loaded. Call it by name in your next step.",
-    pending: "Tests passed. Waiting for human approval (capabilities beyond read, or no sandbox).",
+    pending: `Tests passed. Waiting for human approval (capabilities beyond read, or no sandbox).${waiting ? ` Version ${own.version} stays in use until then.` : ""}`,
     failed: "Examples failed in the sandbox. Compare `output` with `expected_contains` for each result, fix the code (or an example whose expectation was wrong), and call forge_tool again. Contract: args arrive as JSON on stdin, as env ARG_<NAME>, and as positional $1 $2 … in parameter order; print the result to stdout; exit 0. The tool runs with the repo root as cwd.",
   }[status as "active" | "pending" | "failed"];
   const fk = `forge.fails.${p.name}`;
@@ -260,50 +289,101 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   return { name: p.name, status, version, gate, tests, next };
 }
 
-export function setToolStatus(ctx: Ctx, name: string, status: "active" | "rejected" | "disabled") {
-  const db = openDb(ctx);
+/** A person's decision about a tool (or the automatic switch-off). For a global tool, "disabled" and "active" count in this workspace unless `everywhere`. */
+export function setToolStatus(ctx: Ctx, name: string, status: "active" | "rejected" | "disabled", everywhere = false) {
+  const t = whereTool(ctx, name);
+  if (!t) throw new Error(`No forged tool ${name}`);
+  const db = openDb(t.at), next = t.row.candidate ? JSON.parse(t.row.candidate) : null;
+  if (t.home === "global" && !everywhere) {
+    if (status === "rejected") throw new Error(`${name} is a global tool: disable it here, or everywhere with --global`);
+    switchHere(ctx, `tool:${name}`, status === "active");
+    if (status === "active" && t.row.status !== "active") throw new Error(`${name} is switched off for every workspace; enable it with --global`);
+    return emit(openDb(ctx), `forge.${status}`, { name });
+  }
   if (status === "active") {
-    const row = db.query("SELECT report FROM forged_tools WHERE name=?").get(name) as any;
-    const tests = JSON.parse(row?.report ?? "{}").tests;
+    const tests = (next?.report ?? JSON.parse(t.row.report ?? "{}")).tests;
     if (!tests?.ok || !tests.sandboxed) throw new Error("Activation requires passing sandbox tests");
   }
-  const r = db.query("UPDATE forged_tools SET status=?, updated_at=unixepoch() WHERE name=? RETURNING name").get(status, name);
-  if (!r) throw new Error(`No forged tool ${name}`);
+  const dir = join(toolsDir(t.at), name);
+  if (next && status === "active") {
+    install(join(dir, "next"), dir, t.row.version);
+    db.query("UPDATE forged_tools SET version=?, capabilities=?, spec=?, report=?, author=? WHERE name=?").run(next.version, JSON.stringify(next.capabilities), JSON.stringify(next.spec), JSON.stringify(next.report), next.author, name);
+  }
+  if (next && status !== "disabled") { // decided: the waiting version is installed or dropped, and a rejection leaves the current one alone
+    rmSync(join(dir, "next"), { recursive: true, force: true });
+    db.query("UPDATE forged_tools SET candidate=NULL WHERE name=?").run(name);
+  }
+  if (!(next && status === "rejected")) db.query("UPDATE forged_tools SET status=?, updated_at=unixepoch() WHERE name=?").run(status, name);
   // The decision is made: its approval card is finished.
-  if (status !== "disabled") db.query("UPDATE tasks SET status='done', updated_at=unixepoch() WHERE status='review' AND external_ref LIKE ?").run(`forge-approve:${name}:v%`);
-  emit(db, `forge.${status}`, { name });
+  if (status !== "disabled") closeCard(ctx, name);
+  emit(openDb(ctx), `forge.${status}`, { name });
+  if (status === "active" && t.home === "workspace" && ctx.config.forge.keepIn === "global" && globalCtx(ctx)) moveTool(ctx, name, "global");
 }
 
 export function rollbackTool(ctx: Ctx, name: string) {
-  const db = openDb(ctx);
-  const row = db.query("SELECT version FROM forged_tools WHERE name=?").get(name) as any;
-  const dir = join(toolsDir(ctx), name);
-  const hist = join(dir, `v${row?.version - 1}`);
-  if (!row || !existsSync(hist)) throw new Error("No previous version");
-  for (const f of readdirSync(dir)) if (!/^v\d+$/.test(f)) rmSync(join(dir, f));
-  for (const f of readdirSync(hist)) cpSync(join(hist, f), join(dir, f));
-  const spec = JSON.parse(readFileSync(join(dir, "tool.json"), "utf8"));
-  db.query("UPDATE forged_tools SET version=?, spec=?, status='active', updated_at=unixepoch() WHERE name=?").run(row.version - 1, JSON.stringify(spec), name);
-  emit(db, "forge.rollback", { name, version: row.version - 1 });
+  const t = whereTool(ctx, name);
+  const dir = t && join(toolsDir(t.at), name), hist = dir && join(dir, `v${t.row.version - 1}`);
+  if (!t || !existsSync(hist!)) throw new Error("No previous version");
+  putFiles(hist!, dir!);
+  const spec = JSON.parse(readFileSync(join(dir!, "tool.json"), "utf8"));
+  // Permissions go back together with the code.
+  openDb(t.at).query("UPDATE forged_tools SET version=?, spec=?, capabilities=?, status='active', updated_at=unixepoch() WHERE name=?").run(t.row.version - 1, JSON.stringify(spec), JSON.stringify(spec.capabilities), name);
+  emit(openDb(ctx), "forge.rollback", { name, version: t.row.version - 1 });
+}
+
+/** Keep a tool in the Meelin home (every workspace can use it) or in this repo. Only people move tools. Nothing is deleted: the old place keeps its files. */
+export function moveTool(ctx: Ctx, name: string, to: Home): { version: number } {
+  const t = whereTool(ctx, name), g = globalCtx(ctx);
+  if (!t) throw new Error(`No forged tool ${name}`);
+  if (!g) throw new Error("no Meelin home configured");
+  if (t.home === to) throw new Error(`${name} is already kept in the ${to === "global" ? "Meelin home" : "workspace"}`);
+  if (t.row.status !== "active") throw new Error(`${name} is ${t.row.status}; only an active tool can be moved`);
+  if (t.row.candidate) throw new Error(`${name} has a new version waiting; approve or reject it first`);
+  const dest = to === "global" ? g : ctx, had = openDb(dest).query("SELECT version, status FROM forged_tools WHERE name=?").get(name) as any;
+  // Another project may have put a different tool there under this name: that one stays in its history.
+  const version = Math.max(t.row.version, had && had.status !== "moved" ? had.version + 1 : 0);
+  const from = join(toolsDir(t.at), name), dir = join(toolsDir(dest), name), spec = { ...JSON.parse(t.row.spec), version };
+  install(from, dir, had?.version);
+  writeFileSync(join(dir, "tool.json"), JSON.stringify(spec, null, 2));
+  openDb(dest).query(`INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author) VALUES (?,?,'active',?,?,?,?)
+    ON CONFLICT(name) DO UPDATE SET version=excluded.version, status='active', capabilities=excluded.capabilities, spec=excluded.spec, report=excluded.report, author=excluded.author, candidate=NULL, updated_at=unixepoch()`)
+    .run(name, version, t.row.capabilities, JSON.stringify(spec), t.row.report, t.row.author);
+  openDb(t.at).query("UPDATE forged_tools SET status='moved', updated_at=unixepoch() WHERE name=?").run(name);
+  switchHere(ctx, `tool:${name}`, true);
+  emit(openDb(ctx), "forge.moved", { name, version, to });
+  return { version };
 }
 
 export function listForged(ctx: Ctx) {
-  return (openDb(ctx).query("SELECT name, version, status, capabilities, spec, report, author, updated_at FROM forged_tools ORDER BY updated_at DESC").all() as any[]).map((r) => {
+  const g = ctx.config.forge.useGlobal ? globalCtx(ctx) : null, off = offHere(ctx);
+  const rows = (at: Ctx, home: Home) => (openDb(at).query("SELECT name, version, status, capabilities, spec, report, author, candidate, updated_at FROM forged_tools WHERE status!='moved' ORDER BY updated_at DESC").all() as any[]).map((r) => ({ ...r, home }));
+  const own = rows(ctx, "workspace"), names = new Set(own.map((r) => r.name));
+  return [...own, ...(g ? rows(g, "global").filter((r) => !names.has(r.name)) : [])].map((r) => {
     const stats = openDb(ctx).query("SELECT COUNT(*) n, COALESCE(SUM(ok),0) ok, CAST(AVG(ms) AS INT) ms FROM tool_runs WHERE tool=?").get(r.name) as any;
-    return { ...r, capabilities: JSON.parse(r.capabilities), spec: JSON.parse(r.spec), report: r.report ? JSON.parse(r.report) : null, stats };
+    const status: string = r.home === "global" && r.status === "active" && off.includes(`tool:${r.name}`) ? "disabled" : r.status;
+    return { ...r, status, capabilities: JSON.parse(r.capabilities), spec: JSON.parse(r.spec), report: r.report ? JSON.parse(r.report) : null, candidate: r.candidate ? JSON.parse(r.candidate) : null, stats } as { name: string; version: number; status: string; home: Home; capabilities: Capability[]; spec: any; report: any; candidate: any; author: string | null; updated_at: number; stats: any };
   });
+}
+
+/** The code of a tool, so an agent can extend it instead of starting over. */
+export function toolSource(ctx: Ctx, name: string): string {
+  const t = whereTool(ctx, name) ?? whereTool(ctx, name.replace(/^my_/, "")); // see OWN in tools.ts
+  if (!t || (t.home === "global" && !ctx.config.forge.useGlobal)) throw new Error(`No forged tool ${name}`);
+  const dir = join(toolsDir(t.at), t.row.name);
+  const show = (spec: any, from: string) => { const file = `run.${EXT[spec.language as keyof typeof EXT]}`; return `${JSON.stringify(spec, null, 2)}\n\n--- ${file}\n${readFileSync(join(from, file), "utf8")}`; };
+  const next = t.row.candidate && JSON.parse(t.row.candidate);
+  return show(JSON.parse(t.row.spec), dir) + (next ? `\n\n=== v${next.version}, waiting for a person's approval ===\n${show(next.spec, join(dir, "next"))}` : "");
 }
 
 /** Active forged tools as runnable Tool objects with telemetry + auto-disable. */
 export function forgedTools(ctx: Ctx): Tool[] {
-  const db = openDb(ctx);
-  const rows = db.query("SELECT name, spec, capabilities FROM forged_tools WHERE status='active'").all() as any[];
-  return rows.flatMap((r) => {
-    const dir = join(toolsDir(ctx), r.name);
+  const db = openDb(ctx), g = globalCtx(ctx);
+  return listForged(ctx).filter((r) => r.status === "active").flatMap((r) => {
+    const dir = join(toolsDir(r.home === "global" ? g! : ctx), r.name);
     if (!existsSync(join(dir, "tool.json"))) return [];
-    const spec = JSON.parse(r.spec);
+    const spec = r.spec;
     const tool: Tool = {
-      caps: JSON.parse(r.capabilities),
+      caps: r.capabilities,
       tags: ["forged"],
       spec: { name: spec.name, description: `${spec.description} (forged v${spec.version})`, parameters: spec.parameters },
       async run(args: any, env: ToolEnv) {
@@ -334,7 +414,7 @@ function checkHealth(ctx: Ctx, name: string) {
 
 /* ------------------------------------------------------------------ skills */
 
-export interface Skill { name: string; description: string; status: string; version: number; author?: string; body: string }
+export interface Skill { name: string; description: string; status: string; version: number; author?: string; body: string; home?: Home }
 
 function skillsDir(ctx: Ctx) { return join(ctx.dir, "skills"); }
 
@@ -346,12 +426,28 @@ function parseSkill(text: string, fallbackName: string): Skill {
 }
 
 export function listSkills(ctx: Ctx): Skill[] {
-  const d = skillsDir(ctx);
-  if (!existsSync(d)) return [];
-  return readdirSync(d).flatMap((n) => {
-    const f = join(d, n, "SKILL.md");
-    return existsSync(f) ? [parseSkill(readFileSync(f, "utf8"), n)] : [];
-  });
+  const read = (at: Ctx, home: Home): Skill[] => {
+    const d = skillsDir(at);
+    return !existsSync(d) ? [] : readdirSync(d).flatMap((n) => { const f = join(d, n, "SKILL.md"); return existsSync(f) ? [{ ...parseSkill(readFileSync(f, "utf8"), n), home }] : []; });
+  };
+  const g = ctx.config.forge.useGlobal ? globalCtx(ctx) : null, own = read(ctx, "workspace"), names = new Set(own.map((s) => s.name)), off = g ? offHere(ctx) : [];
+  return [...own, ...(g ? read(g, "global").filter((s) => !names.has(s.name)).map((s) => (off.includes(`skill:${s.name}`) ? { ...s, status: "disabled" } : s)) : [])];
+}
+
+/** Keep a skill in the Meelin home or in this repo. A different skill of that name there stays in its history. */
+export function moveSkill(ctx: Ctx, name: string, to: Home) {
+  const g = globalCtx(ctx), s = listSkills(ctx).find((x) => x.name === name);
+  if (!g) throw new Error("no Meelin home configured");
+  if (!s) throw new Error(`No skill ${name}`);
+  if (s.home === to) throw new Error(`${name} is already kept in the ${to === "global" ? "Meelin home" : "workspace"}`);
+  if (s.status !== "active") throw new Error(`${name} is ${s.status}; only an active skill can be moved`);
+  const from = join(skillsDir(to === "global" ? ctx : g), name), dir = join(skillsDir(to === "global" ? g : ctx), name), file = join(dir, "SKILL.md");
+  const had = existsSync(file) ? parseSkill(readFileSync(file, "utf8"), name) : null;
+  if (had) { mkdirSync(join(dir, "history"), { recursive: true }); cpSync(file, join(dir, "history", `v${had.version}.md`)); }
+  cpSync(from, dir, { recursive: true });
+  if (had && had.version >= s.version) writeFileSync(file, readFileSync(file, "utf8").replace(/^version: .*$/m, `version: ${had.version + 1}`));
+  rmSync(from, { recursive: true });
+  emit(openDb(ctx), "skill.moved", { name, to });
 }
 
 export function loadSkill(ctx: Ctx, name: string): string {
@@ -381,8 +477,8 @@ export function proposeSkill(ctx: Ctx, s: { name: string; description: string; b
   const db = openDb(ctx);
   const dir = join(skillsDir(ctx), name);
   const file = join(dir, "SKILL.md");
-  const prev = existsSync(file) ? parseSkill(readFileSync(file, "utf8"), name) : null;
-  if (prev) {
+  const own = existsSync(file), prev = own ? parseSkill(readFileSync(file, "utf8"), name) : listSkills(ctx).find((x) => x.name === name);
+  if (own && prev) {
     mkdirSync(join(dir, "history"), { recursive: true });
     cpSync(file, join(dir, "history", `v${prev.version}.md`));
   }
@@ -395,6 +491,7 @@ export function proposeSkill(ctx: Ctx, s: { name: string; description: string; b
 
 export function setSkillStatus(ctx: Ctx, name: string, status: "active" | "disabled") {
   const file = join(skillsDir(ctx), name, "SKILL.md");
+  if (!existsSync(file) && listSkills(ctx).some((s) => s.name === name)) return switchHere(ctx, `skill:${name}`, status === "active"); // global: here only
   if (!existsSync(file)) throw new Error(`No skill ${name}`);
   writeFileSync(file, readFileSync(file, "utf8").replace(/^status: .*$/m, `status: ${status}`));
 }

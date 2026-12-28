@@ -15,7 +15,7 @@ import * as tasks from "./tasks";
 import { search } from "./search";
 import { listMemories, memoryGraph, getMemory, updateMemory, remember, forget, recall } from "./brain";
 import { listApprovals, resolveApproval } from "./approvals";
-import { listForged, setToolStatus, rollbackTool, listSkills, setSkillStatus } from "./forge";
+import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, listSkills, setSkillStatus } from "./forge";
 import { listPanels, upsertPanel, removePanel, getTheme, seedPanels, PANEL_KIT_CSS } from "./ui";
 import { runAgent } from "./agent";
 import { startWorkers, mergeTask, taskDiff } from "./orchestrator";
@@ -276,15 +276,17 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
 
   // Forge
   if (p === "/api/forge") return json({ tools: listForged(ctx), skills: listSkills(ctx) });
-  if (/^\/api\/forge\/tools\/[a-z0-9_]+\/(approve|reject|disable|rollback)$/.test(p) && m === "POST") {
+  if (/^\/api\/forge\/tools\/[a-z0-9_]+\/(approve|reject|disable|rollback|global|workspace)$/.test(p) && m === "POST") {
     const [, name, action] = p.match(/tools\/([a-z0-9_]+)\/(\w+)$/)!;
     if (action === "rollback") rollbackTool(ctx, name);
+    else if (action === "global" || action === "workspace") moveTool(ctx, name, action);
     else setToolStatus(ctx, name, action === "approve" ? "active" : action === "reject" ? "rejected" : "disabled");
     return json({ ok: true });
   }
-  if (/^\/api\/forge\/skills\/[a-z0-9-]+\/(enable|disable)$/.test(p) && m === "POST") {
+  if (/^\/api\/forge\/skills\/[a-z0-9-]+\/(enable|disable|global|workspace)$/.test(p) && m === "POST") {
     const [, name, action] = p.match(/skills\/([a-z0-9-]+)\/(\w+)$/)!;
-    setSkillStatus(ctx, name, action === "enable" ? "active" : "disabled");
+    if (action === "global" || action === "workspace") moveSkill(ctx, name, action);
+    else setSkillStatus(ctx, name, action === "enable" ? "active" : "disabled");
     return json({ ok: true });
   }
 
@@ -441,8 +443,8 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
     const one = (sql: string) => (db.query(sql).get() as any)?.n ?? 0;
     return json({
       docs: one("SELECT COUNT(*) n FROM docs"), memories: one("SELECT COUNT(*) n FROM memories"), links: one("SELECT COUNT(*) n FROM memory_links"),
-      sessions: one("SELECT COUNT(*) n FROM sessions"), tasks: one("SELECT COUNT(*) n FROM tasks"),
-      approvals: one("SELECT COUNT(*) n FROM approvals WHERE status='pending'"), tools: one("SELECT COUNT(*) n FROM forged_tools WHERE status='active'"),
+      sessions: one("SELECT COUNT(*) n FROM sessions"), tasks: one("SELECT COUNT(*) n FROM tasks"), openTasks: one("SELECT COUNT(*) n FROM tasks WHERE status!='done'"),
+      approvals: one("SELECT COUNT(*) n FROM approvals WHERE status='pending'"), tools: listForged(ctx).filter((t) => t.status === "active").length,
       skills: listSkills(ctx).filter((s) => s.status === "active").length,
     });
   }

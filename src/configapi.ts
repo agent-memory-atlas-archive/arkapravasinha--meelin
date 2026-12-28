@@ -88,6 +88,7 @@ export function securityDowngrades(oldC: Config, newC: Config): string[] {
     if (sv.enabled !== false && (!was || wasTarget !== target || was.enabled === false)) out.push(`MCP server "${n}" can be used by agents (${sv.transport}: ${String(target).slice(0, 80)})`);
   }
   if (oldC.forge.sandbox && !newC.forge.sandbox) out.push("disabled the forge OS sandbox");
+  if (oldC.forge.keepIn !== "global" && newC.forge.keepIn === "global") out.push("tools you approve become available in every workspace");
   if (!oldC.forge.autoApproveReadonly && newC.forge.autoApproveReadonly) out.push("auto-approve read-only forged tools");
   if (!oldC.forge.autoApproveSkills && newC.forge.autoApproveSkills) out.push("auto-approve agent-written skills");
   if (!oldC.ui.allowHtmlPanels && newC.ui.allowHtmlPanels) out.push("allowed HTML panels");

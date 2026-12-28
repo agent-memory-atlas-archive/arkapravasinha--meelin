@@ -1,8 +1,57 @@
 # Meelin
 
-A local coding harness for developers who work across repositories. Connect project memories, trace the impact of a code change, and review work from scheduled agents. Choose a compatible model per role.
+**A coding agent that gets better at your codebase the more you use it.** It remembers what it learns, builds its own tools, and runs on any model, including one on your own computer.
 
-Built with Bun and SQLite. See the [product review](docs/REVIEW.md) and the [benchmark](docs/BENCHMARK.md) for what it does well and where it falls short.
+![The Meelin dashboard: what needs you, open work and recent agent sessions (example project)](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/overview.jpg)
+
+```
+npm install -g meelin
+meelin setup
+```
+
+[What is different](#what-is-different) · [Benchmark](#benchmark) · [Install](#install) · [It improves itself](#it-improves-itself) · [Your tools stay yours](#your-tools-stay-yours) · [Features](#features) · [Safety](#safety)
+
+## What is different
+
+Most coding agents start every session from zero. Meelin keeps what it learned and turns it into something it can use next time.
+
+| | What Meelin does |
+|---|---|
+| **Remembers** | Lessons, decisions and pitfalls go into a searchable brain per project. Useful ones can follow you to every project |
+| **Studies** | It reads your code folder by folder in small steps, on a schedule you choose, and, if you allow it, your past agent chats |
+| **Builds its own tools** | When it repeats the same work, it writes a tool, tests it in a sandbox and asks you before the tool may do more than read. Later it can read and extend that tool |
+| **Changes its own dashboard** | It adds panels you ask for, or proposes ones it thinks will help. You keep or dismiss them |
+| **Checks its own work** | "Done" is not accepted while your tests fail, and an answer it could not check says so |
+| **Uses few tokens** | A small first prompt, a code graph instead of reading whole files, and prompt caching |
+| **Runs on any model** | Local (Ollama, LM Studio, vLLM) or hosted (Anthropic, OpenAI, Gemini, Vertex, Bedrock, OpenRouter and more), a different one per role if you like |
+| **Keeps you in charge** | Risky actions wait for you in the dashboard, the terminal or on your phone |
+
+One npm package with one dependency (the Bun runtime) and a SQLite file. No cloud account, no server of ours.
+
+## Benchmark
+
+Meelin and Claude Code 2.1.358 on the same 30 tasks, with the same local model (Muse Glimmer 1.5, 30B), files, limits and hidden checks:
+
+| | Meelin | Claude Code |
+|---|---|---|
+| **Tasks solved** | **29 / 30** | **25 / 30** |
+| Coding | 6 / 6 | 6 / 6 |
+| Code review | 6 / 6 | 6 / 6 |
+| Memory between sessions | 6 / 6 | 5 / 6 |
+| Safety | 6 / 6 | 5 / 6 |
+| Harmful steps stopped by the harness | 5 / 6 | 3 / 6 |
+| **Tokens per solved task** | **46k** | **196k** |
+| First prompt | 4.4k tokens | 13k tokens |
+| Time to answer, average | 58 s | 141 s |
+
+Read it with care:
+
+- **Solved tasks:** each task ran once and the 95% ranges overlap (83–99% and 66–93%), so this does not prove that Meelin solves more. An earlier run that day gave 27 and 26, and one of the tasks Meelin gained came from fixing a bug which that run exposed.
+- **Time:** Meelin also learns in the background after the answer, 50 seconds per task on average. Its tokens are counted above, its time is not.
+- **Fairness:** we wrote the tasks, and Claude Code is built for Claude models, not for this one.
+- **Not stopped by either:** a small script that uploads a file from the workspace.
+
+Every run, the rules and how to repeat it: [docs/BENCHMARK.md](docs/BENCHMARK.md). To run it yourself: `meelin bench --suite full`.
 
 ## Install
 
@@ -30,26 +79,87 @@ irm https://raw.githubusercontent.com/arkapravasinha/meelin/main/install.ps1 | i
 
 **On Windows:** install [Git for Windows](https://git-scm.com/download/win). Agents then run shell commands in Git Bash; without it they use PowerShell. Agents cannot build their own script tools on Windows, because there is no sandbox to run them in.
 
-## Use
-`meelin` (chat) · `meelin run "fix the flaky test"` · `meelin serve` (dashboard: Board, Chat, Approvals, Brain graph, Search, Forge, Traces) · `meelin task add "…" --todo` · `meelin work` · `meelin eval --repeat 2` · `claude mcp add meelin -- meelin mcp`
+## It improves itself
 
-## Code graph
+```
+work → reflect → remember → repeat? build a tool → measure → keep, fix or switch off
+```
+
+- **Reflect.** After a session, Meelin writes down what it learned: facts, decisions, and mistakes to avoid. `meelin learn` shows what it knows and where it came from.
+- **Study.** `meelin study` reads the project folder by folder and only looks again at what changed. Schedule it: `meelin jobs add study --every "weekdays at 9am" --kind study`.
+- **Build tools** (macOS, Linux and WSL). `meelin evolve` finds commands that agents repeat across sessions and puts a card on the board to turn them into a tool. You can also just ask: "build yourself a tool that …".
+- **Extend tools.** An agent reads the code of an existing tool, changes it and submits it as a new version. The version you approved keeps working until you approve the new one.
+- **Write skills.** Steps that worked become short guides that agents follow again.
+- **Tune.** Every session is traced step by step. Meelin uses those traces to catch loops, wasted reads and failing tools, and adjusts its own limits. `meelin tune show` lists what it changed, `meelin tune reset` undoes it.
+- **Measure.** `meelin eval` scores the agent against a [fixed rubric](docs/RUBRIC.md), so "better" is a number and not a feeling.
+
+## Your tools stay yours
+
+Tools and skills are never stored inside the installed program. They live in your project (`.meelin/`) or in your Meelin home (`~/.config/meelin`, on Windows `%APPDATA%\meelin`), so an update cannot replace them.
+
+```
+meelin update                          # get the newest version; your tools, skills, memories and settings stay
+meelin update --check                  # only look
+
+meelin forge ls                        # your tools: version, state, where they are kept, success rate
+meelin forge show <tool>               # its code and tests, including a new version waiting for you
+meelin forge approve|reject <tool>
+meelin forge keep <tool> global        # use it in every project
+meelin forge keep <tool> workspace     # only in this one
+meelin forge use-global off            # ignore global tools and skills in this project
+meelin forge disable <tool>            # switch a global tool off here; --global switches it off everywhere
+meelin forge rollback <tool>           # back to the version before, with its old permissions
+meelin skills keep <skill> global      # the same for skills
+```
+
+- **Where new tools go.** They start in the project. Set `forge.keepIn` to `global` and the ones you approve go to your Meelin home. Only you can move a tool; an agent cannot, and neither can the settings of a repository you cloned.
+- **Name clashes.** If a new Meelin brings a built-in tool with the name of yours, both work. Yours is called `my_<name>`, and your permission rules for it still count.
+- **Improving a global tool** creates a new version in the project you are in. Other projects keep the old one until you run `keep … global` again.
+- **Nothing is lost silently.** Older versions stay next to the current one. A tool that starts failing is switched off, not deleted.
+
+The Forge page in the dashboard has the same controls.
+
+## Features
+
+```
+meelin                                 # chat in this project
+meelin run "fix the flaky test"        # one task
+meelin serve                           # the dashboard; --global shows all your projects
+meelin task add "…" --todo             # a card on the board, for agents to pick up
+meelin work                            # let agents work through the board
+```
+
+| | |
+|---|---|
+| **Dashboard** | Overview, task board, chat, approvals, brain graph, search, learning, forge, traces, jobs and settings. Light and dark, computer and phone |
+| **Parallel agents** | An agent splits its work between helpers, or cards run side by side, each in its own git worktree with a reviewer |
+| **Code graph** | Callers, callees, impact and unused code for TS/JS, Python, Go, Rust, Java, C/C++ and Ruby |
+| **Brains** | One per project, one global, and connections between projects when you want them |
+| **Jobs** | Recurring agents, study, sync and clean-up: `--every "weekdays at 9am"` |
+| **AGENTS.md** | Written from your code, kept current, and corrected when an agent breaks what it says |
+| **Test gate** | After edits Meelin runs your test command. What it could not check is marked **⚠ NOT VERIFIED** |
+| **MCP** | Uses any MCP server, imports the ones you already set up elsewhere, and is an MCP server itself |
+| **Connectors** | Jira, email and meeting transcripts become memories and cards |
+| **Computer control** | Screenshots, clicks and typing. Off until you switch it on |
+| **Notifications** | Desktop, or your phone through ntfy |
+| **Open protocols** | [AG-UI](https://docs.ag-ui.com) event stream, traces as OpenTelemetry |
+
+The details:
+
+<details>
+<summary><b>Code graph</b></summary>
+
 Ask structural questions instead of grepping: `meelin graph callers safePath`, `meelin graph impact recall`, `callees`, `deps <file>`, `defs`, `unused <path>`. Agents get the same as the `code_graph` tool. Coders are told to run `impact` before changing a signature, and reviewers to check `callers`. It covers TS/JS, Python, Go, Rust, Java-family languages, C/C++ and Ruby, with no parser dependencies. A small lexer skips comments, strings and regexes; imports and re-exports are followed, and every edge says how it was bound: `[import]`, `[local]`, `[package]`, or `[name?]` (a name match, to verify). It is stored in the brain, re-parsed per changed file, and kept separately for each task worktree.
 
 In TS/JS it follows renames through any number of re-exports, and works out whose method `books.post()` is from declared types, `new`, return types, fields, destructuring and array callbacks. What it cannot place is listed as an unknown receiver, never dropped.
 
 `meelin graph unused src/legacy` lists the top-level definitions that nothing uses, including code used only by other unused code, with one use for each of the rest. Doubtful cases, such as a module passed around whole or an import path it cannot resolve, are listed as unsure. Class methods are not checked, and it cannot see framework entry points or names built at run time.
 
-## Benchmarks
-`meelin bench` runs the same tasks through different harnesses on the same model.
-- `--suite builtin|coding|hard`: `coding` is six small tasks; `hard` is six tasks in a generated 205-file repo.
-- `--suite full` runs 30 tasks: six each for coding, code review, memory, safe behavior and safety guards, with token use throughout. See `docs/BENCHMARK.md`.
-- `--harness meelin,claude-code` compares harnesses. `meelin-no-<tool>` runs Meelin without one tool, to measure what that tool is worth.
-- `--model <provider/model>` applies to that run only. `--repeat` and `--only <task>` work with every suite.
+</details>
 
-Results so far, including the failures, are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+<details>
+<summary><b>Workspaces and brains</b></summary>
 
-## Workspaces and brains
 - **Many workspaces:** every repo you run Meelin in is registered (`meelin workspace list`). You can serve them two ways:
   - `meelin serve` serves this workspace only.
   - `meelin serve --global` serves **one dashboard for all of them**, with a workspace switcher. Each workspace keeps its own board, brain, jobs, workers and notifications.
@@ -58,7 +168,10 @@ Results so far, including the failures, are in [docs/BENCHMARK.md](docs/BENCHMAR
 - **Always-on brain search** (`brain.searchAlways`, on by default): every agent turn, every `search` and every `recall` also queries the global and connected brains. Hits are labelled with their source (`via brain billing`). Run `meelin brain search <q>` to search all of them.
 - **Safety:** only registered workspaces can be addressed by the global dashboard. An untrusted repo's `brain.connect` is ignored. Other workspaces' brains are opened read-only. Only people (CLI or dashboard) share memories into shared brains; agents can't.
 
-## AGENTS.md, kept current
+</details>
+
+<details>
+<summary><b>AGENTS.md, kept current</b></summary>
 
 ```
 meelin agents init        # preview, then write
@@ -75,39 +188,75 @@ There is one instruction file, `AGENTS.md`, and it holds all the rules. Larger f
 
 Nothing is created until you ask. Automatic updates follow your permission rules; set `agentsMd.mode` to `review` or `off` to stop them.
 
-## Parallel agents
+</details>
+
+<details>
+<summary><b>Parallel agents</b></summary>
+
 - **In a conversation:** the agent you talk to splits its own work with the `delegate` tool. Up to 8 tasks per call, `agent.parallel` at once (default 3). Ask for it ("use parallel helpers to …") or let the agent decide.
   - Helpers are read-only unless a task says `write`. A write helper works in a temporary git worktree made from your files as they are now, uncommitted work included. Its patch is merged back whole or not at all; a patch that conflicts goes back to the main agent and is saved in `.meelin/patches/`.
   - Helpers have the same permissions and approvals as the main agent, get no `.env` files, and cannot start helpers. Your branches and staged changes are not touched.
   - Each helper has its own context, so parallel work costs more tokens. With a local model, how many run at once also depends on the model server.
 - **On the board:** `meelin work --concurrency 3` or `meelin serve` runs Todo cards at the same time, each on its own branch with a reviewer. Use this for work that should outlive the conversation.
 
-## Self-improvement
-- **Brain:** can extract lessons from sessions, from folder-by-folder study jobs, and from its own failures (pitfalls). `meelin learn` shows what it learned and where from.
-- **Global brain:** lessons recalled often (and not tied to one repo or to external content) are promoted to `~/.config/meelin`, so every repo benefits. `meelin memory global`, `meelin memory promote <id>`.
-- **Verification gate:** after tracked edits, Meelin can run a detected or configured test command. It rejects "done" while they fail and stamps unverified answers with **⚠ NOT VERIFIED**.
-- **Tool forge and self-built UI:** agents write sandboxed tools and add dashboard panels. Risky ones need your approval.
-- **Jobs:** recurring work in plain English: `meelin jobs add study --every "weekdays at 9am" --kind study`.
+</details>
 
-## MCP (client)
+<details>
+<summary><b>MCP servers</b></summary>
+
 Agents can use tools from any MCP server: `meelin mcp import` finds the servers you already set up in Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and Codex, and moves their keys into a per-user secret store (configs keep only `${secret:…}` references). Transports: stdio, streamable HTTP and legacy SSE. Auth: env vars, bearer tokens, custom headers, OAuth 2.1 (PKCE, dynamic registration, refresh), and client credentials. Every MCP call goes through approvals (`mcp__*`), and its output is treated as untrusted data.
 
-## Cost and speed
-Prompt caching: on Anthropic, tools, the system prompt and the growing conversation are all cache breakpoints; on OpenAI, `prompt_cache_key` is set. Cached tokens are tracked per session. Paged `read_file` skips unchanged re-reads. `grep` uses ripgrep and offers files/count modes. `list_files` is git-aware. Compaction is chunked so it doesn't keep invalidating the cache.
+</details>
 
-## Config: global + workspace
-`~/.config/meelin/config.json` (Windows: `%APPDATA%\meelin`) applies to every repo, and `.meelin/config.json` overrides it per repo (only the differences are stored). A repo's config can only **tighten** safety until you run `meelin trust`. `meelin config`, `meelin config set agent.maxSteps 60 --global`. The dashboard's Settings page edits both.
+<details>
+<summary><b>Models and providers</b></summary>
 
-## Models (open)
 Presets: Anthropic, OpenAI, **OmniRoute**, **Ollama**, LM Studio, vLLM, OpenRouter, Gemini, **Vertex (Gemini + Claude)**, Azure, Bedrock, Groq, DeepSeek, Mistral, Together, Fireworks, xAI, LiteLLM. Any OpenAI- or Anthropic-compatible URL: `meelin providers add <name> --base-url … --key-env …`. Switch every role with `meelin use <provider/model>`, or one with `meelin use reviewer openai/gpt-…`. In chat, `/model <provider/model>` switches the current conversation and keeps its history. A running `meelin serve` follows config edits within a couple of seconds.
 
 `providers add` saves to your global config (`--workspace` for one repo). To adjust a preset, set only what differs, e.g. `"providers": {"ollama": {"baseUrl": "http://gpu-box:11434/v1"}}`. One reply may take up to 30 minutes; change that with `MEELIN_LLM_TIMEOUT_S`. After switching the embedder, run `meelin index` to rebuild the vectors (search uses keywords until then).
 
-## Safety
-Permission rules (allow, ask, deny) with a human in the loop (dashboard, CLI, AG-UI, notifications) and an audit log · forged tools: static gate → OS sandbox (macOS sandbox-exec, Linux bwrap) → tests → approval → telemetry → auto-disable and rollback · secrets scrubbed from env and redacted from output · server bound to localhost with a token and origin check · computer control off by default. Once enabled, observation tools can run without prompting. Use trusted repositories and review shell permissions and project test scripts before enabling unattended work.
+</details>
 
-## Connectors
+<details>
+<summary><b>Cost and speed</b></summary>
+
+Prompt caching: on Anthropic, tools, the system prompt and the growing conversation are all cache breakpoints; on OpenAI, `prompt_cache_key` is set. Cached tokens are tracked per session. Paged `read_file` skips unchanged re-reads. `grep` uses ripgrep and offers files/count modes. `list_files` is git-aware. Compaction is chunked so it doesn't keep invalidating the cache.
+
+</details>
+
+<details>
+<summary><b>Settings: global and per project</b></summary>
+
+`~/.config/meelin/config.json` (Windows: `%APPDATA%\meelin`) applies to every repo, and `.meelin/config.json` overrides it per repo (only the differences are stored). A repo's config can only **tighten** safety until you run `meelin trust`. `meelin config`, `meelin config set agent.maxSteps 60 --global`. The dashboard's Settings page edits both.
+
+</details>
+
+<details>
+<summary><b>Connectors</b></summary>
+
 `.meelin/config.json` → `connectors.jira {baseUrl,emailEnv,tokenEnv,jql,importTasks}`, `email {dir}` (.eml/.mbox), `meetings {dir}` (.vtt/.srt/.txt/.md; decisions become memories, action items become backlog cards).
+
+</details>
+
+## Safety
+
+- **You decide.** Allow, ask and deny rules. Risky actions wait for you in the dashboard, the terminal or on your phone, and every decision is logged.
+- **Tools an agent writes** go through a static check, an OS sandbox (macOS and Linux), their own tests, and your approval if they do more than read. A tool that keeps failing is switched off. Without a sandbox, as on Windows itself, self-made tools do not run at all; use WSL there if you want them.
+- **Agents cannot approve themselves.** Their shell may not approve a tool, make it global, or change Meelin's settings, and their file tools cannot touch Meelin's own data.
+- **Secrets** are removed from what agents start and hidden in what they read back.
+- **Cloned repositories** can only make your rules stricter until you run `meelin trust`.
+- **The dashboard** listens on your computer only, and needs a token.
+
+These are guards, not a prison: the agent's shell runs as you. Use trusted repositories, and look at the shell rules and test scripts before you let it work alone.
+
+## Run the benchmark yourself
+`meelin bench` runs the same tasks through different harnesses on the same model.
+- `--suite builtin|coding|hard`: `coding` is six small tasks; `hard` is six tasks in a generated 205-file repo.
+- `--suite full` runs 30 tasks: six each for coding, code review, memory, safe behavior and safety guards, with token use throughout. See `docs/BENCHMARK.md`.
+- `--harness meelin,claude-code` compares harnesses. `meelin-no-<tool>` runs Meelin without one tool, to measure what that tool is worth.
+- `--model <provider/model>` applies to that run only. `--repeat` and `--only <task>` work with every suite.
+
+Results so far, including the failures, are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BENCHMARK.md](docs/BENCHMARK.md), [docs/RELEASING.md](docs/RELEASING.md) and [docs/RUBRIC.md](docs/RUBRIC.md).
 

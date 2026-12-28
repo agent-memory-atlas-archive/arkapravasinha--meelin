@@ -36,7 +36,7 @@ Jira/email/meetings + async kanban with multi-agent roles + learning loop.
 | Claude Code / Codex | skills folder, user writes them | agent doesn't author+validate them itself |
 
 **Verdict:** "self-improving" by itself is **not** novel. Meelin's novel part is the **combination**:
-1. **Safe evolution pipeline**: least-privilege capabilities → static gate → OS sandbox → mandatory tests → policy/human approval → telemetry → auto-disable/rollback. Prior systems trust generated code.
+1. **Safe evolution pipeline**: least-privilege capabilities → static gate → OS sandbox → mandatory tests → policy/human approval → telemetry → auto-disable/rollback.
 2. **Evolution grounded in team knowledge**, not just own traces: Jira, email and meeting decisions feed memories and skills.
 3. **Self-improvement as board work**: proposals show up as cards with diffs and test reports; humans review them like PRs.
 4. **Search that learns** (file affinity) with no model training.
@@ -159,7 +159,7 @@ All connectors: incremental (cursor/hash), run on `meelin sync` or scheduler in 
 ## 9. Tool Forge — agents build their own tools, safely
 
 Agents notice repeated work ("I ran the same 4 bash commands 3 sessions in a row")
-and **forge** a reusable tool. No other harness ships this with a safety pipeline.
+and **forge** a reusable tool. It only runs after the safety pipeline below.
 
 ```
  propose ──► static gate ──► sandbox test ──► approve ──► active ──► telemetry ──► (auto-disable)
@@ -174,14 +174,20 @@ and **forge** a reusable tool. No other harness ships this with a safety pipelin
 - **Capabilities are least-privilege**: declared upfront; static gate rejects code that uses
   undeclared powers (`fetch`/`curl` without `net`, `writeFile`/`>` without `write`, `rm -rf`, `sudo`,
   reading `~/.ssh`, env secrets, `eval`, etc.).
-- **Sandbox**: macOS `sandbox-exec` / Linux `bwrap` when available → deny network unless `net`,
+- **Sandbox**: macOS `sandbox-exec` / Linux `bwrap`, required (without one, as on native Windows, forged tools do not run) → deny network unless `net`,
   deny writes outside worktree unless `write`; always: scrubbed env (no API keys), timeout, output cap, cwd pinned.
 - **Tests required**: every tool ships ≥1 example; must pass in sandbox before approval.
 - **Approval policy** (config): `readonly` tools (capabilities ⊆ [read]) auto-approve;
   anything with `write|net|exec` → `pending` on dashboard "Forge" tab for human approve/reject.
 - **Versioned + audited**: every change bumps version, old kept; every call logged (`tool_runs`).
   Success rate < 50% over 10 runs → auto-disabled, reflection writes a `pitfall`.
-- **Self-improvement**: agents may `forge_update` a tool → re-enters pipeline at `static gate`.
+- **Self-improvement**: agents read a tool with `tool_source` and forge it again under the same name → re-enters the pipeline at `static gate`.
+  If the new version needs approval, it waits in `next/` while the approved one keeps working. Rejecting drops only the new one.
+- **Ownership**: tools live in the workspace (`.meelin/tools/`) or in the Meelin home (`tools/`, for every workspace), never in the installed package, so
+  `meelin update` cannot replace them. A built-in added later with the same name does not hide yours: it is offered as `my_<name>`, and rules for the old name still apply.
+  `forge.keepIn` picks where approved tools go, `forge.useGlobal` whether global ones are used here. A workspace config cannot set `keepIn` before it is trusted.
+- **People only**: approving, moving and switching tools, and changing settings. Deny rules cover the usual commands, and everything an agent starts carries `MEELIN_AGENT`,
+  with which the CLI refuses these commands (`personOnly` in `src/approvals.ts`). The agent's shell is not sandboxed, so this is a guard and not a boundary.
 
 ## 10. Safety (harness-wide)
 

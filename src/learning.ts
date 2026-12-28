@@ -30,7 +30,7 @@ export function learningReport(ctx: Ctx) {
 
   const tuning = JSON.parse(kvGet(db, "tuning") ?? "{}");
   const tuningLog = JSON.parse(kvGet(db, "tuning.log") ?? "[]").slice(-12).reverse();
-  const tools = q(`SELECT name, status, version, author, created_at FROM forged_tools ORDER BY created_at DESC LIMIT 12`);
+  const tools = q(`SELECT name, status, version, author, created_at FROM forged_tools WHERE status!='moved' ORDER BY created_at DESC LIMIT 12`);
   const affinity = one(`SELECT COUNT(*) n FROM file_affinity`).n;
 
   // Is it getting better? Compare first vs. latest half of recent sessions, and eval history.

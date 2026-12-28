@@ -1,0 +1,40 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PANEL_KIT_CSS } from "../src/ui";
+
+const html = readFileSync(join(import.meta.dir, "../web/index.html"), "utf8");
+const script = html.slice(html.lastIndexOf("<script>\n") + 9, html.lastIndexOf("</script>"));
+
+function lum(hex: string) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const full = (h: string) => (h.length === 4 ? "#" + [...h.slice(1)].map((c) => c + c).join("") : h);
+const tokens = (css: string) => Object.fromEntries([...css.matchAll(/--([\w-]+):(#[0-9a-f]{3,6})\b/gi)].map((m) => [m[1], full(m[2])]));
+
+describe("dashboard page", () => {
+  test("the script parses and every inline handler calls something that exists", () => {
+    new Function(script);
+    const defined = new Set([...script.matchAll(/(?:function|const|let)\s+(\w+)/g)].map((m) => m[1]));
+    for (const m of script.matchAll(/(?:,|\blet |\bconst )\s*(\w+)=/g)) defined.add(m[1]);
+    const called = [...html.matchAll(/on(?:click|change)="(\w+)\(/g)].map((m) => m[1]);
+    expect(called.length).toBeGreaterThan(40);
+    expect([...new Set(called)].filter((f) => !defined.has(f) && !["confirm"].includes(f))).toEqual([]);
+  });
+  test("ids in the page shell are unique, so one element never hides another", () => {
+    const shell = html.slice(html.indexOf("<body>"), html.lastIndexOf("<script>\n")), ids = [...shell.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.filter((x, i) => ids.indexOf(x) !== i)).toEqual([]);
+  });
+  test("text is readable on every surface, light and dark, here and in agent-made panels", () => {
+    const root = html.indexOf(":root{"), light = html.indexOf(":root[data-theme=light]{"), kitLight = PANEL_KIT_CSS.indexOf("@media (prefers-color-scheme:light)");
+    const themes = { dark: tokens(html.slice(root, light)), light: tokens(html.slice(light, html.indexOf("}", light))), kitDark: tokens(PANEL_KIT_CSS.slice(0, kitLight)), kitLight: tokens(PANEL_KIT_CSS.slice(kitLight, PANEL_KIT_CSS.indexOf("}}", kitLight))) };
+    const low: string[] = [];
+    for (const [name, t] of Object.entries(themes)) {
+      for (const text of ["text", "text-2", "text-3", "accent", "ok", "warn", "bad"]) for (const on of ["surface", "surface-2", "bg"]) if (contrast(t[text], t[on]) < 4.5) low.push(`${name} ${text} on ${on}: ${contrast(t[text], t[on]).toFixed(2)}`);
+      if (t["accent-text"] && contrast(t["accent-text"], t.accent) < 4.5) low.push(`${name} button text`);
+    }
+    expect(low).toEqual([]);
+  });
+});

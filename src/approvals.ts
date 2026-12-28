@@ -38,17 +38,35 @@ export function matches(rule: string, tool: string, args: any): boolean {
 /** Non-overridable: agents may never reach the harness's own state (brain, approvals, tokens, config). */
 export const HARD_DENY = [
   "bash:*brain.db*", "bash:*.meelin/*", "bash:*.meelin", "bash:*.config/meelin*", "bash:*meelin*approve*", "bash:*/api/approvals*",
+  "bash:*MEELIN_AGENT*", "process_start:*MEELIN_AGENT*", "process_start:*meelin*approve*",
+  "bash:*meelin*use-global*", "bash:*meelin* keep *global*", "bash:*meelin*config set*",
   "bash:*.meelin\\*", "bash:*AppData*meelin*", "process_start:*AppData*meelin*",
   "process_start:*brain.db*", "process_start:*.meelin*", "process_start:*.config/meelin*",
 ];
+
+/** CLI commands that change what agents may do or use. Refused when an agent's shell runs them (MEELIN_AGENT, set in scrubbedEnv). */
+export function personOnly(cmd: string, pos: string[]): boolean {
+  const sub = pos[0];
+  if (["approve", "deny", "trust", "use", "init", "setup", "update", "upgrade", "login", "logout"].includes(cmd)) return true;
+  if (cmd === "forge" || cmd === "skills") return !!sub && !["ls", "list", "show"].includes(sub);
+  if (cmd === "config") return !!sub && sub !== "get";
+  if (cmd === "providers") return !!sub && !["ls", "list", "test"].includes(sub);
+  if (cmd === "mcp") return !!sub && !["ls", "list", "test", "serve"].includes(sub);
+  if (cmd === "memory") return ["share", "promote", "forget"].includes(sub);
+  if (cmd === "brain") return !!sub && !["ls", "list", "search", "show", "status", "new"].includes(sub);
+  if (cmd === "agents") return ["accept", "dismiss"].includes(sub);
+  if (cmd === "tune") return sub === "reset";
+  return false;
+}
 
 export function decide(ctx: Ctx, tool: Tool, args: any): { decision: Decision; rule?: string } {
   const name = tool.spec.name;
   const p = ctx.config.permissions;
   for (const r of HARD_DENY) if (matches(r, name, args)) return { decision: "deny", rule: `hard:${r}` };
-  for (const r of p.deny) if (matches(r, name, args)) return { decision: "deny", rule: r };
+  const names = name.startsWith("my_") ? [name, name.slice(3)] : [name]; // renamed next to a new built-in: rules for its old name still hold
+  for (const r of p.deny) if (names.some((n) => matches(r, n, args))) return { decision: "deny", rule: r };
   if (ctx.config.approval === "readonly" && tool.caps.some(c => c !== "read")) return { decision: "deny", rule: "approval=readonly" };
-  for (const r of p.ask) if (matches(r, name, args)) return { decision: "ask", rule: r };
+  for (const r of p.ask) if (names.some((n) => matches(r, n, args))) return { decision: "ask", rule: r };
   for (const r of p.allow) if (matches(r, name, args)) return { decision: "allow", rule: r };
   const readonly = tool.caps.every((c) => c === "read");
   if (readonly) return { decision: "allow" };

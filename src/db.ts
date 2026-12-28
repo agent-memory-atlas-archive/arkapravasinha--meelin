@@ -229,7 +229,7 @@ export function openDbAt(path: string): Database {
   if (db) return db;
   db = new Database(path, { create: true });
   db.exec(SCHEMA);
-  for (const m of ["ALTER TABLE sessions ADD COLUMN tokens_cached INTEGER DEFAULT 0", "ALTER TABLE graph_refs ADD COLUMN recv TEXT"]) { try { db.exec(m); } catch {} } // additive migrations
+  for (const m of ["ALTER TABLE sessions ADD COLUMN tokens_cached INTEGER DEFAULT 0", "ALTER TABLE graph_refs ADD COLUMN recv TEXT", "ALTER TABLE forged_tools ADD COLUMN candidate TEXT"]) { try { db.exec(m); } catch {} } // additive migrations
   cache.set(path, db);
   return db;
 }

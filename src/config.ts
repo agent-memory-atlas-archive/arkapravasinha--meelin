@@ -48,7 +48,7 @@ export interface Config {
   brain: { home: "workspace" | "global"; connect: string[]; searchAlways: boolean }; // verify: auto | off | <command>
   /** AGENTS.md upkeep (src/agentsmd.ts). auto: refresh facts in files that carry Meelin's block; review: only show what is out of date. */
   agentsMd: { mode: "auto" | "review" | "off"; /** Reference files (docs/agents/) for folders with at least minFiles code files. */ references: boolean; minFiles: number };
-  forge: { autoApproveReadonly: boolean; autoApproveSkills: boolean; sandbox: boolean; disableBelowSuccess: number };
+  forge: { autoApproveReadonly: boolean; autoApproveSkills: boolean; sandbox: boolean; disableBelowSuccess: number; /** Use the tools and skills kept in the Meelin home here. */ useGlobal: boolean; /** Where a tool goes when a person approves it. */ keepIn: "workspace" | "global" };
   index: { maxFileBytes: number; ignore: string[] };
   connectors: {
     jira?: { baseUrl: string; emailEnv: string; tokenEnv: string; jql: string; importTasks?: boolean };
@@ -93,7 +93,7 @@ export const DEFAULT_CONFIG: Config = {
   agent: { maxSteps: 40, recallK: 8, searchK: 8, verify: "auto", verifyRounds: 2, parallel: 3 },
   brain: { home: "workspace", connect: [], searchAlways: true },
   agentsMd: { mode: "auto", references: true, minFiles: 5 },
-  forge: { autoApproveReadonly: true, autoApproveSkills: true, sandbox: true, disableBelowSuccess: 0.5 },
+  forge: { autoApproveReadonly: true, autoApproveSkills: true, sandbox: true, disableBelowSuccess: 0.5, useGlobal: true, keepIn: "workspace" },
   index: {
     maxFileBytes: 400_000,
     ignore: ["node_modules", ".git", "dist", "build", ".next", "target", "vendor", ".meelin", "__pycache__", ".venv", "coverage"],
@@ -166,7 +166,7 @@ export function sanitizeWorkspace(ws: any, base: Config): { cfg: any; ignored: s
     if (cfg.permissions.deny) cfg.permissions.deny = [...new Set([...base.permissions.deny, ...cfg.permissions.deny])];
     if (cfg.permissions.timeoutMin > base.permissions.timeoutMin) drop("permissions.timeoutMin");
   }
-  for (const k of ["computer.enabled", "computer.allowApps", "forge.sandbox", "forge.autoApproveReadonly", "forge.autoApproveSkills", "ui.allowHtmlPanels", "study.externalHistories", "study.historyDirs"]) drop(k);
+  for (const k of ["computer.enabled", "computer.allowApps", "forge.sandbox", "forge.autoApproveReadonly", "forge.autoApproveSkills", "forge.keepIn", "ui.allowHtmlPanels", "study.externalHistories", "study.historyDirs"]) drop(k);
   if (cfg.agent?.verify && !["auto", "off"].includes(cfg.agent.verify)) drop("agent.verify"); // arbitrary command run without approval
   if (cfg.agent?.disabledTools) cfg.agent.disabledTools = [...new Set([...(base.agent.disabledTools ?? []), ...cfg.agent.disabledTools])]; // may add, never re-enable
   const quiet: any = { off: 0, review: 1, auto: 2 };
