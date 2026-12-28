@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<title>Myelin</title>
+<style>
+/* ============================================================ tokens */
+:root{
+  --bg:#0a0b0f;--bg-2:#0e1016;--surface:#12141b;--surface-2:#171a23;--surface-3:#1d212c;
+  --border:#20242f;--border-strong:#2b3040;--text:#e8eaef;--text-2:#a2a8b8;--text-3:#6a7083;
+  --accent:#6e8bff;--accent-2:#8aa1ff;--accent-soft:rgba(110,139,255,.12);--accent-text:#0a0d1a;
+  --ok:#3ecf8e;--warn:#f5a524;--bad:#f2555a;--info:#4cc3ff;--violet:#b18cff;--orange:#ff9d5c;
+  --fact:#6e8bff;--lesson:#3ecf8e;--pitfall:#f2555a;--preference:#b18cff;--decision:#ff9d5c;
+  --radius:10px;--radius-sm:7px;--shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px rgba(0,0,0,.35);
+  --font:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
+  --pad:20px;--row:34px;
+}
+:root[data-theme=light]{
+  --bg:#f7f8fa;--bg-2:#f2f3f6;--surface:#ffffff;--surface-2:#f6f7f9;--surface-3:#eef0f4;--border:#e5e7ed;--border-strong:#d6d9e1;
+  --text:#11131a;--text-2:#4b5164;--text-3:#8a90a2;--accent:#4a64ff;--accent-2:#3a54ef;--accent-soft:rgba(74,100,255,.09);--accent-text:#fff;
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.06);
+}
+:root[data-density=compact]{--pad:14px;--row:30px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.5 var(--font);-webkit-font-smoothing:antialiased;font-feature-settings:"cv11","ss01"}
+::selection{background:var(--accent-soft)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+code,.mono{font-family:var(--mono);font-size:12px}
+code{background:var(--surface-3);border:1px solid var(--border);padding:0 5px;border-radius:5px}
+.num{font-variant-numeric:tabular-nums}
+svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* ============================================================ primitives */
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font:500 12.5px var(--font);cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover{background:var(--surface-3)}.btn:focus-visible,.input:focus,.select:focus,textarea:focus{outline:none;box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:transparent;color:var(--accent-text)}.btn.primary:hover{background:var(--accent-2)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}.btn.ghost:hover{background:var(--surface-2);color:var(--text)}
+.btn.danger{color:var(--bad)}.btn.sm{height:26px;padding:0 9px;font-size:12px}.btn.icon{width:30px;padding:0;justify-content:center}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.input,.select,textarea{height:32px;padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-2);color:var(--text);font:13px var(--font);width:100%}
+textarea{height:auto;padding:8px 10px;resize:vertical;line-height:1.5}.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 14px) 14px,calc(100% - 10px) 14px;background-size:4px 4px;background-repeat:no-repeat;padding-right:26px}
+.field{display:grid;gap:6px;margin-bottom:14px}.field>label{font-size:12px;font-weight:500;color:var(--text-2)}.field .hint{font-size:11.5px;color:var(--text-3)}
+.switch{position:relative;width:32px;height:18px;flex:none}.switch input{opacity:0;width:0;height:0}.switch span{position:absolute;inset:0;background:var(--border-strong);border-radius:999px;transition:.15s;cursor:pointer}
+.switch span:before{content:"";position:absolute;width:14px;height:14px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.15s}.switch input:checked+span{background:var(--accent)}.switch input:checked+span:before{transform:translateX(14px)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:500;background:var(--surface-3);color:var(--text-2);white-space:nowrap}
+.badge.ok{background:rgba(62,207,142,.12);color:var(--ok)}.badge.warn{background:rgba(245,165,36,.12);color:var(--warn)}.badge.bad{background:rgba(242,85,90,.12);color:var(--bad)}.badge.info{background:rgba(76,195,255,.12);color:var(--info)}.badge.accent{background:var(--accent-soft);color:var(--accent)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.kbd{font:500 10.5px var(--mono);min-width:18px;height:18px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:4px;color:var(--text-2);background:var(--surface-2)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
+.card-h{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}.card-h h3{margin:0;font-size:13px;font-weight:600}
+.card-b{padding:14px}
+.muted{color:var(--text-2)}.faint{color:var(--text-3)}.small{font-size:12px}.xs{font-size:11px}
+.row{display:flex;align-items:center;gap:8px}.col{display:flex;flex-direction:column;gap:8px}.grow{flex:1}.wrap{flex-wrap:wrap}
+.table{width:100%;border-collapse:collapse}.table th{font-size:11px;font-weight:500;color:var(--text-3);text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--surface)}
+.table td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}.table tr:last-child td{border-bottom:0}.table tr.click{cursor:pointer}.table tr.click:hover td{background:var(--surface-2)}.table td.r,.table th.r{text-align:right}
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:44px 20px;text-align:center;color:var(--text-3)}.empty svg.i{width:28px;height:28px;color:var(--text-3)}.empty b{color:var(--text-2);font-weight:500}
+.skel{background:linear-gradient(90deg,var(--surface-2),var(--surface-3),var(--surface-2));background-size:200% 100%;animation:sk 1.2s infinite;border-radius:6px;height:14px}@keyframes sk{to{background-position:-200% 0}}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.55 var(--mono);background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;max-height:440px;overflow:auto}
+.seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px}.seg button{border:0;background:none;color:var(--text-2);font:500 12px var(--font);height:24px;padding:0 10px;border-radius:5px;cursor:pointer}.seg button.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+
+/* ============================================================ shell */
+.app{display:grid;grid-template-columns:232px 1fr;height:100vh}
+.side{background:var(--bg-2);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;padding:16px 16px 12px}.brand .mark{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,var(--accent),#9b7bff);display:grid;place-items:center;color:#fff}
+.brand b{font-size:14px;letter-spacing:-.01em}.ws-sel{font:inherit;font-size:11px;color:var(--text-2);background:transparent;border:1px solid var(--border);border-radius:5px;padding:1px 4px;max-width:150px;cursor:pointer}.brand .ws{font-size:11px;color:var(--text-3);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchbtn{margin:4px 12px 10px;display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text-3);cursor:pointer;font-size:12.5px}.searchbtn:hover{border-color:var(--border-strong)}
+.nav{padding:4px 8px;display:flex;flex-direction:column;gap:1px;overflow:auto}.nav .sec{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3);padding:14px 8px 6px}
+.nav a{display:flex;align-items:center;gap:9px;height:30px;padding:0 8px;border-radius:var(--radius-sm);color:var(--text-2);font-weight:500;text-decoration:none}.nav a:hover{background:var(--surface-2);color:var(--text)}
+.nav a.on{background:var(--surface-3);color:var(--text)}.nav a .cnt{margin-left:auto;font-size:11px;color:var(--text-3)}.nav a .cnt.alert{background:var(--warn);color:#1a1200;border-radius:999px;padding:0 6px;font-weight:600}
+.side-f{margin-top:auto;padding:10px 12px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.top{height:52px;display:flex;align-items:center;gap:10px;padding:0 var(--pad);border-bottom:1px solid var(--border);background:var(--bg)}
+.top h1{font-size:14px;font-weight:600;margin:0;letter-spacing:-.01em}.top .crumb{color:var(--text-3);font-size:12.5px}
+.page{flex:1;overflow:auto;padding:var(--pad)}
+.view{display:none}.view.on{display:block}
+
+/* ============================================================ overview */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.kpi{padding:14px;position:relative;overflow:hidden}.kpi .l{font-size:11.5px;color:var(--text-3);display:flex;align-items:center;gap:6px}.kpi .v{font-size:24px;font-weight:600;letter-spacing:-.02em;margin-top:4px}.kpi svg.spark{position:absolute;right:10px;bottom:10px;width:70px;height:26px}
+.panels{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+.panel.sugg{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}.panel .why{display:flex;gap:8px;align-items:center;padding:8px 14px;background:var(--accent-soft);color:var(--text-2);font-size:12px;border-bottom:1px solid var(--border)}
+iframe.html{width:100%;height:280px;border:0;border-radius:var(--radius-sm);background:transparent;color-scheme:inherit}
+.chart{width:100%;height:200px;display:block}.chart text{fill:var(--text-3);font:10.5px var(--font)}.chart .grid line{stroke:var(--border)}
+.tip{position:fixed;pointer-events:none;background:var(--surface-3);border:1px solid var(--border-strong);border-radius:6px;padding:5px 8px;font-size:11.5px;box-shadow:var(--shadow);z-index:90;display:none}
+
+/* ============================================================ board */
+.board{display:grid;grid-template-columns:repeat(6,minmax(240px,1fr));gap:12px;align-items:start;min-width:1300px}
+.lane{background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;max-height:calc(100vh - 150px)}
+.lane-h{display:flex;align-items:center;gap:8px;padding:10px 12px;font-weight:600;font-size:12.5px}.lane-h .n{color:var(--text-3);font-weight:500}
+.lane-b{padding:0 8px 8px;display:flex;flex-direction:column;gap:6px;overflow:auto;min-height:80px}.lane.drop{border-color:var(--accent);background:var(--accent-soft)}
+.tc{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 11px;cursor:pointer;transition:border-color .12s,transform .12s}.tc:hover{border-color:var(--border-strong)}
+.tc .k{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3)}.tc .t{margin:5px 0 8px;font-weight:500;line-height:1.4}.tc .m{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.prio{display:inline-flex;gap:1px;align-items:end;height:11px}.prio i{width:3px;background:var(--border-strong);border-radius:1px}.prio i.f{background:var(--text-2)}.prio.p0 i.f{background:var(--bad)}.prio.p1 i.f{background:var(--warn)}
+.avatar{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;color:#fff;flex:none}
+.pulse{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(62,207,142,.6);animation:pl 1.6s infinite}@keyframes pl{70%{box-shadow:0 0 0 6px rgba(62,207,142,0)}100%{box-shadow:0 0 0 0 rgba(62,207,142,0)}}
+.status-ic{width:12px;height:12px;border-radius:50%;border:1.6px solid currentColor;flex:none;position:relative}
+.status-ic.s-todo{color:var(--text-2)}.status-ic.s-backlog{color:var(--text-3);border-style:dashed}.status-ic.s-in_progress{color:var(--warn);background:conic-gradient(var(--warn) 0 50%,transparent 0)}
+.status-ic.s-review{color:var(--violet);background:conic-gradient(var(--violet) 0 75%,transparent 0)}.status-ic.s-done{color:var(--accent);background:var(--accent)}.status-ic.s-failed{color:var(--bad);background:var(--bad)}
+
+/* ============================================================ drawer / modal / palette */
+.scrim{position:fixed;inset:0;background:rgba(5,6,10,.5);backdrop-filter:blur(2px);z-index:40;display:none}.scrim.on{display:block}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(780px,94vw);background:var(--surface);border-left:1px solid var(--border);z-index:41;transform:translateX(100%);transition:transform .2s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.drawer.on{transform:none}.drawer .dh{padding:14px 18px;border-bottom:1px solid var(--border)}.drawer .dh h2{margin:6px 0 0;font-size:16px;font-weight:600;letter-spacing:-.01em}.drawer .db{flex:1;overflow:auto;padding:18px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);padding:0 18px}.tabs button{border:0;background:none;color:var(--text-3);font:500 12.5px var(--font);padding:10px 10px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.props{display:grid;grid-template-columns:110px 1fr;gap:8px 14px;align-items:center;margin-bottom:18px}.props dt{color:var(--text-3);font-size:12px}.props dd{margin:0}
+.thread .c{display:grid;grid-template-columns:24px 1fr;gap:10px;margin:0 0 14px}.thread .c .who{font-weight:600;font-size:12.5px}.thread .c .when{font-size:11px;color:var(--text-3);margin-left:6px}.thread .c .body{margin-top:3px;color:var(--text-2);line-height:1.55}
+.diff .a{color:var(--ok)}.diff .d{color:var(--bad)}.diff .h{color:var(--info)}
+.modal{position:fixed;left:50%;top:14vh;transform:translateX(-50%);width:min(560px,92vw);background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;z-index:60;box-shadow:0 24px 80px rgba(0,0,0,.5);display:none}.modal.on{display:block}
+.modal .mh{padding:16px 18px 0}.modal .mh h3{margin:0;font-size:15px}.modal .mb{padding:14px 18px}.modal .mf{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--border)}
+.palette{position:fixed;left:50%;top:12vh;transform:translateX(-50%);width:min(640px,92vw);background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;z-index:70;box-shadow:0 24px 80px rgba(0,0,0,.55);display:none;overflow:hidden}.palette.on{display:block}
+.palette input{border:0;border-bottom:1px solid var(--border);background:transparent;height:48px;padding:0 16px;font-size:14px;color:var(--text);width:100%;outline:none}
+.palette .list{max-height:52vh;overflow:auto;padding:6px}.palette .grp{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3);padding:10px 10px 4px}
+.palette .it{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:7px;cursor:pointer;color:var(--text-2)}.palette .it.on{background:var(--surface-3);color:var(--text)}.palette .it .d{margin-left:auto;font-size:11.5px;color:var(--text-3);max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:80}
+.toast{display:flex;gap:10px;align-items:flex-start;min-width:280px;max-width:400px;background:var(--surface-3);border:1px solid var(--border-strong);border-radius:10px;padding:11px 13px;box-shadow:var(--shadow);animation:tin .18s ease-out}.toast b{font-weight:600;font-size:12.5px}.toast .s{font-size:12px;color:var(--text-2);margin-top:1px}
+@keyframes tin{from{transform:translateY(6px);opacity:0}}
+
+/* ============================================================ chat */
+.chat{display:grid;grid-template-rows:1fr auto;height:calc(100vh - 52px - 2*var(--pad));max-width:920px;margin:0 auto}
+.msgs{overflow:auto;padding:6px 2px 20px}.m{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;margin:18px 0}.m .who{font-weight:600;font-size:12.5px;margin-bottom:3px}.m .txt{line-height:1.6;color:var(--text)}
+.m .txt p{margin:0 0 8px}.toolrow{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:8px;margin:6px 0;color:var(--text-2);font-size:12px;cursor:pointer;background:var(--surface)}
+.toolrow .nm{font-family:var(--mono);color:var(--text)}.toolout{margin:-2px 0 8px}.subs{margin:-2px 0 8px;padding:2px 0 2px 12px;border-left:2px solid var(--border)}.subs>div{display:flex;align-items:center;gap:8px;height:24px;font-size:12px;color:var(--text-2)}
+.approve{border:1px solid color-mix(in srgb,var(--warn) 40%,var(--border));background:color-mix(in srgb,var(--warn) 6%,var(--surface));border-radius:10px;padding:12px;margin:8px 0}
+.composer{border:1px solid var(--border-strong);border-radius:12px;background:var(--surface);padding:10px;box-shadow:var(--shadow)}.composer textarea{border:0;background:transparent;padding:4px;min-height:44px;box-shadow:none!important}
+
+/* ============================================================ brain */
+.brain{display:grid;grid-template-columns:1fr 380px;gap:12px;height:calc(100vh - 52px - 2*var(--pad) - 48px)}
+.gwrap{position:relative;border-radius:var(--radius);overflow:hidden;border:1px solid var(--border);background:radial-gradient(1200px 600px at 50% 40%,var(--surface),var(--bg-2))}
+#graph{width:100%;height:100%;display:block;cursor:grab}
+.legend{position:absolute;left:12px;bottom:12px;display:flex;gap:12px;flex-wrap:wrap;background:color-mix(in srgb,var(--surface) 85%,transparent);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:11.5px;color:var(--text-2)}
+.zoom{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:4px}
+.inspector{overflow:auto}
+/* ============================================================ traces */
+.wf{display:grid;grid-template-columns:150px 1fr 60px;align-items:center;gap:10px;height:24px;font-size:11.5px}.wf .bar{position:relative;height:10px;background:var(--surface-2);border-radius:3px}.wf .bar i{position:absolute;top:0;height:100%;border-radius:3px}
+/* ============================================================ jobs & learning */
+.tmpl{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.tcard{text-align:left;padding:14px;cursor:pointer;color:var(--text);font:inherit;transition:border-color .12s,transform .12s}.tcard:hover{border-color:var(--accent);transform:translateY(-1px)}
+.strip{display:flex;gap:2px;align-items:end;height:18px}.strip i{width:6px;height:16px;border-radius:2px;background:var(--border-strong)}.strip i.ok{background:var(--ok)}.strip i.bad{background:var(--bad)}.strip i.run{background:var(--info);animation:sk 1s infinite}
+details.run{border-bottom:1px solid var(--border)}details.run:last-child{border-bottom:0}details.run summary{list-style:none;padding:10px 14px;cursor:pointer;gap:10px}details.run summary::-webkit-details-marker{display:none}details.run[open] summary{background:var(--surface-2)}
+.lgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.lgrid .span2{grid-row:span 2}@media(min-width:1300px){.lgrid{grid-template-columns:1.25fr 1fr 1fr}.lgrid>.card:first-child{grid-column:span 1}}
+.feed{max-height:520px;overflow:auto}.fi{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);cursor:pointer}.fi:hover{background:var(--surface-2)}.fi:last-child{border-bottom:0}
+.progress{height:6px;background:var(--surface-3);border-radius:999px;overflow:hidden}.progress>i{display:block;height:100%;background:var(--accent);border-radius:999px;transition:width .4s}
+/* ============================================================ settings */
+.settings{display:grid;grid-template-columns:200px 1fr;gap:24px;max-width:1100px}
+.snav a{display:block;padding:6px 10px;border-radius:6px;color:var(--text-2);font-weight:500}.snav a.on{background:var(--surface-2);color:var(--text)}.snav a:hover{text-decoration:none;color:var(--text)}
+.sec-h{margin:0 0 4px;font-size:15px;font-weight:600}.sec-d{margin:0 0 18px;color:var(--text-3)}
+.roles{display:grid;grid-template-columns:120px 1fr 90px;gap:8px 10px;align-items:center}
+.savebar{position:sticky;bottom:0;margin-top:20px;display:none;align-items:center;gap:10px;padding:10px 14px;background:var(--surface-3);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow)}.savebar.on{display:flex}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chipx{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 9px;border-radius:6px;background:var(--surface-2);border:1px solid var(--border);font:12px var(--mono)}.chipx button{border:0;background:none;color:var(--text-3);cursor:pointer;font-size:14px;line-height:1}
+.cmd{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:12px 14px;border-bottom:1px solid var(--border)}.cmd:last-child{border-bottom:0}.cmd .c{font-family:var(--mono);font-size:12.5px;color:var(--text)}.cmd .x{grid-column:1;font:11.5px var(--mono);color:var(--text-3)}
+.mmenu,.mws{display:none}.scrim{display:none}
+@media (max-width:900px){.app{grid-template-columns:1fr}.side{display:none}.mmenu{display:inline-grid}.mws{display:inline-block}.top{flex-wrap:wrap;row-gap:8px;height:auto;min-height:52px;padding-top:8px;padding-bottom:8px}.top #actions{flex-wrap:wrap;width:100%;justify-content:flex-start}.top .crumb{display:none}
+.side.open{display:flex;position:fixed;inset:0 auto 0 0;width:250px;z-index:60;box-shadow:var(--shadow)}.scrim.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:59}.brain{grid-template-columns:1fr}.settings{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-brain" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="17" r="2.5"/><circle cx="19" cy="16" r="1.8"/><path d="M8.2 8.2 10.8 15M15.7 6.6 8.5 7M13.8 15.6l3.7-6.9M14.5 17l2.7-.6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+<symbol id="i-hammer" viewBox="0 0 24 24"><path d="m14 7 3-3 4 4-3 3M14 7l-9.5 9.5a2.1 2.1 0 0 0 3 3L17 10M14 7l3 3"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-8M15 7h6v6"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></symbol>
+<symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 4-9.5 5"/></symbol>
+<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <div class="scrim" id="scrim"></div><aside class="side">
+    <div class="brand"><div class="mark"><svg class="i" style="width:15px;height:15px;stroke-width:2.2"><use href="#i-activity"/></svg></div><div><b>Myelin</b><div class="ws" id="ws">workspace</div></div></div>
+    <div class="searchbtn" onclick="openPalette()"><svg class="i"><use href="#i-search"/></svg><span class="grow">Search or run a command</span><span class="kbd">⌘</span><span class="kbd">K</span></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-f"><span class="dot" id="liveDot" style="color:var(--text-3)"></span><span id="liveTxt">Connecting…</span><span class="grow"></span>
+      <button class="btn ghost icon sm" title="Notifications" onclick="enableNotifs()"><svg class="i"><use href="#i-bell"/></svg></button>
+      <button class="btn ghost icon sm" title="Toggle theme" onclick="toggleTheme()"><svg class="i"><use href="#i-sun"/></svg></button></div>
+  </aside>
+  <div class="main">
+    <div class="top"><button class="btn icon sm ghost mmenu" id="mmenu" aria-label="Open navigation" title="Menu">☰</button><h1 id="title">Overview</h1><span class="mws" id="wsM"></span><span class="crumb" id="crumb"></span><span class="grow"></span><div class="row" id="actions"></div></div>
+    <div class="page" id="page">
+      <section class="view" id="v-home"></section>
+      <section class="view" id="v-board"></section>
+      <section class="view" id="v-jobs"></section>
+      <section class="view" id="v-chat"></section>
+      <section class="view" id="v-learning"></section>
+      <section class="view" id="v-approvals"></section>
+      <section class="view" id="v-brain"></section>
+      <section class="view" id="v-search"></section>
+      <section class="view" id="v-forge"></section>
+      <section class="view" id="v-traces"></section>
+      <section class="view" id="v-commands"></section>
+      <section class="view" id="v-settings"></section>
+    </div>
+  </div>
+</div>
+<div class="scrim" id="scrim" onclick="closeOverlays()"></div>
+<div class="drawer" id="drawer"></div>
+<div class="modal" id="modal"></div>
+<div class="palette" id="palette"><input id="pq" placeholder="Type a command, page or task…" autocomplete="off"/><div class="list" id="plist"></div></div>
+<div class="tip" id="tip"></div>
+<div id="toasts"></div>
+
+<script>
+/* ============================================================ utils */
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ic=(n,st="")=>`<svg class="i" style="${st}"><use href="#i-${n}"/></svg>`;
+/* workspace: one dashboard can serve many (myelin serve --global); every call says which */
+let WS=new URLSearchParams(location.search).get("ws")||localStorage.getItem("myelin.ws")||"";
+const wsq=p=>WS?p+(p.includes("?")?"&":"?")+"ws="+encodeURIComponent(WS):p;
+async function api(p,o={}){const r=await fetch(wsq(p),{headers:{"content-type":"application/json"},...o,body:o.body!==undefined?JSON.stringify(o.body):undefined});const t=await r.text();let j;try{j=JSON.parse(t)}catch{j=t}if(!r.ok){const e=new Error(j?.error||r.status);e.data=j;e.status=r.status;throw e}return j}
+const ago=s=>{if(!s)return"";const d=Date.now()/1000-s;return d<60?"just now":d<3600?`${Math.floor(d/60)}m ago`:d<86400?`${Math.floor(d/3600)}h ago`:`${Math.floor(d/86400)}d ago`};
+const fmt=(v,f)=>{if(v==null||v==="")return"—";const n=+v;if(f==="percent")return`${(+n).toFixed(n<10?1:0)}%`;if(f==="ms")return n>=1000?`${(n/1000).toFixed(1)}s`:`${Math.round(n)}ms`;if(f==="tokens"||f==="number"||(!f&&typeof v==="number")){return Math.abs(n)>=1e6?`${(n/1e6).toFixed(1)}M`:Math.abs(n)>=1e4?`${(n/1e3).toFixed(1)}k`:n.toLocaleString()}if(f==="currency")return`$${n.toFixed(2)}`;if(f==="date")return new Date(isNaN(n)?v:n*1000).toLocaleDateString();return esc(v)};
+function md(s){s=esc(s);s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>`<pre>${c}</pre>`);return s.replace(/^### (.*)$/gm,"<b>$1</b>").replace(/^## (.*)$/gm,"<b>$1</b>").replace(/^# (.*)$/gm,"<b>$1</b>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\[\[([^\]]+)\]\]/g,(_,t)=>`<a href="#" onclick="gotoNote('${t.replace(/'/g,"\\'")}');return false">${t}</a>`).replace(/^\s*[-•] (.*)$/gm,"<div style='display:flex;gap:8px'><span class='faint'>•</span><span>$1</span></div>").replace(/\n{2,}/g,"<div style='height:8px'></div>").replace(/\n/g,"<br/>")}
+const ROLE={planner:["#b18cff","P"],coder:["#6e8bff","C"],reviewer:["#3ecf8e","R"],default:["#8a90a2","M"],human:["#ff9d5c","H"],orchestrator:["#4b5164","O"],dashboard:["#ff9d5c","H"],cli:["#ff9d5c","H"],mcp:["#4cc3ff","M"]};
+const avatar=r=>{const [c,l]=ROLE[r]||ROLE.default;return`<span class="avatar" style="background:${c}">${l}</span>`};
+function toast(title,sub,kind="info",onclick){const d=document.createElement("div");d.className="toast";const c={ok:"var(--ok)",warn:"var(--warn)",bad:"var(--bad)",info:"var(--accent)"}[kind];d.innerHTML=`<span class="dot" style="color:${c};margin-top:6px"></span><div class="grow"><b>${esc(title)}</b>${sub?`<div class="s">${esc(sub)}</div>`:""}</div>`;if(onclick){d.style.cursor="pointer";d.onclick=()=>{onclick();d.remove()}}$("#toasts").append(d);setTimeout(()=>d.remove(),kind==="warn"||kind==="bad"?12000:5000)}
+function notifyOS(t,b){if("Notification"in window&&Notification.permission==="granted"&&document.hidden)new Notification(`Myelin · ${t}`,{body:b})}
+function enableNotifs(){if(!("Notification"in window))return toast("Not supported","This browser has no notifications","warn");Notification.requestPermission().then(p=>toast("Browser notifications",p==="granted"?"Enabled — you'll be notified when the tab is hidden":"Not enabled",p==="granted"?"ok":"warn"))}
+async function copy(t){await navigator.clipboard.writeText(t);toast("Copied",t.length>60?t.slice(0,60)+"…":t,"ok")}
+function setTheme(t){document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;localStorage.setItem("myelin.theme",t)}
+function toggleTheme(){setTheme(document.documentElement.dataset.theme==="light"?"dark":"light");if(view==="brain")draw();if(view==="home")loadHome()}
+setTheme(localStorage.getItem("myelin.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"));
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+/* ============================================================ navigation */
+const PAGES=[["home","Overview","home","Workspace"],["board","Board","board","Workspace"],["jobs","Jobs","clock","Workspace"],["chat","Chat","chat","Workspace"],["approvals","Approvals","shield","Workspace"],
+  ["brain","Brain","brain","Knowledge"],["search","Search","search","Knowledge"],["learning","Learning","trend","Self-improvement"],["forge","Forge","hammer","Self-improvement"],["traces","Traces","activity","Self-improvement"],["commands","Commands","terminal","System"],["settings","Settings","settings","System"]];
+let view=location.hash.slice(1).split("/")[0]||"home",counts={};
+function renderNav(){let last="";$("#nav").innerHTML=PAGES.map(([k,l,i,s])=>{const h=s!==last?`<div class="sec">${s}</div>`:"";last=s;const c=counts[k];return`${h}<a href="#${k}" class="${k===view?"on":""}">${ic(i)}${l}${c?`<span class="cnt ${k==="approvals"?"alert":""}">${c}</span>`:""}</a>`}).join("")}
+window.addEventListener("hashchange",()=>go(location.hash.slice(1).split("/")[0]||"home"));
+function go(v){view=v;if(location.hash.slice(1).split("/")[0]!==v)location.hash=v;$$(".view").forEach(s=>s.classList.toggle("on",s.id==="v-"+v));const p=PAGES.find(p=>p[0]===v);$("#title").textContent=p?.[1]||"";$("#crumb").textContent="";$("#actions").innerHTML="";renderNav();(LOAD[v]||(()=>{}))()}
+const LOAD={home:loadHome,board:loadBoard,jobs:loadJobs,learning:loadLearning,chat:loadChat,approvals:loadApprovals,brain:loadBrain,search:loadSearch,forge:loadForge,traces:loadTraces,commands:loadCommands,settings:loadSettings};
+function actions(html){$("#actions").innerHTML=html}
+async function refreshCounts(){try{const [s,a]=await Promise.all([api("/api/stats"),api("/api/approvals?status=pending")]);counts={approvals:a.length,board:s.tasks||0,brain:s.memories||0,forge:(s.tools+s.skills)||0};renderNav()}catch{}}
+
+/* ============================================================ live events */
+const es=new EventSource(wsq("/events"));
+es.onopen=()=>{$("#liveDot").style.color="var(--ok)";$("#liveTxt").textContent="Live"};
+es.onerror=()=>{$("#liveDot").style.color="var(--warn)";$("#liveTxt").textContent="Reconnecting…"};
+const on=(t,f)=>es.addEventListener(t,e=>{try{f(JSON.parse(e.data))}catch{}});
+let rT;const soon=f=>{clearTimeout(rT);rT=setTimeout(f,200)};const live={};
+["created","updated","todo","in_progress","review","done","failed","backlog","deleted","comment"].forEach(t=>on("task."+t,d=>{if(view==="board"||view==="home")soon(LOAD[view]);if(openTaskId&&(d.id===openTaskId||d.taskId===openTaskId))soon(()=>openTask(openTaskId,curTab));soon(refreshCounts)}));
+on("task.review",d=>{toast(`Ready for review · MY-${d.id}`,d.title,"info",()=>{go("board");openTask(d.id)});notifyOS("Review needed",d.title)});
+on("task.failed",d=>{toast(`Task failed · MY-${d.id}`,d.title,"bad");notifyOS("Task failed",d.title)});
+on("approval.requested",d=>{toast(`Approval needed · ${d.tool}`,d.reason,"warn",()=>go("approvals"));notifyOS("Approval needed",`${d.tool}: ${d.reason}`);refreshCounts();if(view==="approvals")loadApprovals()});
+on("approval.resolved",()=>{refreshCounts();if(view==="approvals")loadApprovals()});
+on("session.started",d=>{if(d.taskId){live[d.taskId]=d.role;if(view==="board")soon(loadBoard)}});on("session.ended",d=>{if(d.taskId){delete live[d.taskId];if(view==="board")soon(loadBoard)}});
+on("memory.created",()=>{refreshCounts();if(view==="brain")soon(loadBrain)});
+on("ui.changed",()=>{if(view==="home")soon(loadHome);loadTheme()});on("ui.pending",d=>toast("Dashboard change needs approval",d.title,"warn",()=>go("home")));
+on("forge.active",d=>toast("New tool available",d.name,"ok"));on("forge.pending",d=>{toast("Forged tool awaiting approval",d.name,"warn",()=>go("forge"));notifyOS("Tool approval",d.name)});
+["job.created","job.updated","job.deleted","job.started","job.succeeded","job.failed","job.paused"].forEach(t=>on(t,()=>{if(view==="jobs")soon(loadJobs)}));
+on("job.succeeded",d=>toast(`Job finished · ${d.name}`,"","ok",()=>go("jobs")));on("job.failed",d=>{toast(`Job failed · ${d.name}`,d.error,"bad",()=>go("jobs"));notifyOS("Job failed",d.name)});
+on("job.paused",d=>{toast(`Job paused · ${d.name}`,d.reason,"warn",()=>go("jobs"));notifyOS("Job paused",d.name)});on("job.pending",d=>toast("Agent proposed a recurring job",d.name,"info",()=>go("jobs")));
+on("memory.created",()=>{if(view==="learning")soon(loadLearning)});
+on("config.changed",d=>{toast("Configuration updated",`${d.count} change${d.count===1?"":"s"} by ${d.actor}`,"ok");if(view==="settings")loadSettings()});
+on("study.tick",d=>{if(d.memories)toast("Learned",`${d.memories} new memories from ${d.folders} folders, ${d.histories} histories`,"ok")});
+
+/* ============================================================ charts (SVG, theme-aware) */
+const tip=$("#tip");function showTip(e,h){tip.innerHTML=h;tip.style.display="block";tip.style.left=e.clientX+12+"px";tip.style.top=e.clientY+12+"px"}function hideTip(){tip.style.display="none"}
+function niceMax(m){if(m<=0)return 1;const p=10**Math.floor(Math.log10(m));return Math.ceil(m/p*(m/p<2?5:2))/(m/p<2?5:2)*p}
+function chartSVG(rows,spec={}){
+  const lk=spec.label||"label",vk=spec.value||"value",type=spec.type||"bar",f=spec.format;
+  if(!rows?.length)return`<div class="empty" style="padding:30px">${ic("activity")}<span>No data yet</span></div>`;
+  if(type==="donut"){const tot=rows.reduce((s,r)=>s+(+r[vk]||0),0)||1;let a=-Math.PI/2;const cols=["var(--fact)","var(--lesson)","var(--decision)","var(--preference)","var(--pitfall)","var(--info)","var(--text-3)"];
+    const arcs=rows.slice(0,7).map((r,i)=>{const v=(+r[vk]||0)/tot,a2=a+v*Math.PI*2,x1=60+50*Math.cos(a),y1=60+50*Math.sin(a),x2=60+50*Math.cos(a2),y2=60+50*Math.sin(a2),large=v>.5?1:0;const p=`<path d="M${x1} ${y1}A50 50 0 ${large} 1 ${x2} ${y2}" stroke="${cols[i]}" stroke-width="16" fill="none" data-t="${esc(r[lk])}: ${fmt(r[vk],f)}"/>`;a=a2;return p}).join("");
+    return`<div class="row" style="gap:20px"><svg viewBox="0 0 120 120" style="width:140px;height:140px">${arcs}<text x="60" y="64" text-anchor="middle" style="fill:var(--text);font:600 16px var(--font)">${fmt(tot,f)}</text></svg><div class="col" style="gap:6px">${rows.slice(0,7).map((r,i)=>`<div class="row small"><span class="dot" style="color:${cols[i]}"></span><span class="muted">${esc(r[lk])}</span><b class="num" style="margin-left:auto;font-weight:500">${fmt(r[vk],f)}</b></div>`).join("")}</div></div>`}
+  const data=type==="bar"?rows.slice(0,24):rows.slice(0,60).slice().reverse();
+  const W=560,H=200,L=40,B=26,T=10,R=8,max=niceMax(Math.max(...data.map(r=>+r[vk]||0))),x0=L,w=W-L-R,h=H-T-B;
+  const grid=[0,.25,.5,.75,1].map(t=>`<g class="grid"><line x1="${L}" x2="${W-R}" y1="${T+h-h*t}" y2="${T+h-h*t}"/></g><text x="${L-6}" y="${T+h-h*t+3}" text-anchor="end">${fmt(max*t,f)}</text>`).join("");
+  if(type==="bar"){const bw=w/data.length,gap=Math.min(10,bw*.3);
+    return`<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${data.map((r,i)=>{const v=+r[vk]||0,bh=h*v/max;return`<rect x="${x0+i*bw+gap/2}" y="${T+h-bh}" width="${Math.max(2,bw-gap)}" height="${bh}" rx="3" fill="var(--accent)" opacity=".9" data-t="${esc(r[lk])}: ${fmt(v,f)}"/><text x="${x0+i*bw+bw/2}" y="${H-8}" text-anchor="middle">${esc(String(r[lk]).slice(0,10))}</text>`}).join("")}</svg>`}
+  const pts=data.map((r,i)=>[x0+(data.length===1?w/2:i*w/(data.length-1)),T+h-h*(+r[vk]||0)/max]);const line=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");
+  const id="g"+Math.random().toString(36).slice(2,7);
+  return`<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>${grid}
+    <path d="${line}L${pts.at(-1)[0]} ${T+h}L${pts[0][0]} ${T+h}Z" fill="url(#${id})"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    ${pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="transparent" data-t="${esc(data[i][lk])}: ${fmt(data[i][vk],f)}"/>`).join("")}
+    <text x="${L}" y="${H-8}">${esc(data[0][lk])}</text><text x="${W-R}" y="${H-8}" text-anchor="end">${esc(data.at(-1)[lk])}</text></svg>`}
+function spark(vals,color="var(--accent)"){if(!vals?.length||vals.length<2)return"";const m=Math.max(...vals,1),pts=vals.map((v,i)=>`${(i/(vals.length-1)*70).toFixed(1)},${(24-v/m*22).toFixed(1)}`).join(" ");return`<svg class="spark" viewBox="0 0 70 26"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`}
+document.addEventListener("mousemove",e=>{const t=e.target.closest?.("[data-t]");t?showTip(e,esc(t.dataset.t)):hideTip()});
+
+/* ============================================================ overview */
+let KIT="";
+async function loadTheme(){try{const u=await api("/api/ui");KIT=u.kit||"";const st=document.documentElement.style,a=u.theme?.accent;for(const v of["--accent","--accent-2"])a?st.setProperty(v,a):st.removeProperty(v);a?st.setProperty("--accent-soft",`color-mix(in srgb,${a} 14%,transparent)`):st.removeProperty("--accent-soft");if(u.theme?.density)document.documentElement.dataset.density=u.theme.density;else delete document.documentElement.dataset.density}catch{}}
+/* HTML panels follow the dashboard: same theme, accent and tokens. They report only their height, which is clamped here. */
+const KIT_VARS=["bg","surface","surface-2","border","border-strong","text","text-2","text-3","accent","accent-soft","ok","warn","bad","info"];
+function kitTokens(){const cs=getComputedStyle(document.documentElement);return`:root:root{color-scheme:${document.documentElement.dataset.theme};${KIT_VARS.map(v=>`--${v}:${cs.getPropertyValue("--"+v).trim()}`).join(";")}}`}
+const FRAME_SIZER='<script>{const f=()=>parent.postMessage({myelinPanelHeight:Math.ceil(document.body.getBoundingClientRect().height)},"*");new ResizeObserver(f).observe(document.body);f()}<\/script>';
+addEventListener("message",e=>{const h=Number(e.data?.myelinPanelHeight);if(!(h>0))return;const f=[...document.querySelectorAll("iframe.html")].find(x=>x.contentWindow===e.source);if(f)f.style.height=Math.min(640,Math.max(48,h))+"px"});
+async function loadHome(){
+  actions(`<button class="btn" onclick="runOp('/api/study','Study tick')">${ic("brain")}Study</button><button class="btn" onclick="runOp('/api/sync','Connector sync')">Sync</button><button class="btn primary" onclick="panelModal()">${ic("plus")}Add panel</button>`);
+  const el=$("#v-home");if(!el.innerHTML)el.innerHTML=`<div class="kpis">${Array(6).fill('<div class="card kpi"><div class="skel" style="width:50%"></div><div class="skel" style="width:30%;height:22px;margin-top:10px"></div></div>').join("")}</div>`;
+  const [s,u,tr,ins]=await Promise.all([api("/api/stats"),api("/api/ui"),api("/api/trajectory"),api("/api/insights").catch(()=>[])]);
+  const spd=(u.panels.find(p=>p.spec.source==="sessions_per_day")?.data)||[];
+  const k=[["Open tasks",s.tasks,"board"],["Awaiting you",s.approvals,"shield",s.approvals?"var(--warn)":null],["Memories",s.memories,"brain"],["Knowledge links",s.links,"git"],["Indexed chunks",s.docs,"search"],["Sessions",s.sessions,"activity"],["Forged tools",s.tools,"hammer"],["Skills",s.skills,"sparkle"]];
+  el.innerHTML=`<div class="kpis">${k.map(([l,v,i,c])=>`<div class="card kpi"><div class="l">${ic(i,"width:13px;height:13px")}${l}</div><div class="v num" style="${c?`color:${c}`:""}">${fmt(v)}</div></div>`).join("")}</div>
+  ${tr.sessions?`<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>Agent health</h3><span class="faint small">last ${tr.sessions} sessions</span></div><div class="card-b row wrap" style="gap:28px">${[["Avg steps",tr.avgSteps],["Tool error rate",fmt(tr.toolErrorRate*100,"percent")],["Loops caught",tr.loopSessions],["Avg model latency",fmt(tr.avgLlmMs,"ms")],["Step-limit hits",tr.stepLimitHits]].map(([l,v])=>`<div><div class="faint xs">${l}</div><div style="font-size:17px;font-weight:600" class="num">${v}</div></div>`).join("")}</div></div>`:""}
+  ${ins.length?`<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>${ic("sparkle","width:14px;height:14px;color:var(--accent)")} Insights from your agents</h3><span class="faint small">surfaced when they judged you'd want to know</span><span class="grow"></span><button class="btn sm ghost" onclick="api('/api/insights/dismiss',{method:'POST'}).then(loadHome)">Clear</button></div><div class="card-b" style="display:grid;gap:10px">${ins.map(i=>`<div class="row" style="align-items:flex-start;gap:10px"><span class="badge ${{risk:"bad",decision:"warn",finding:"info",tip:"ok"}[i.level]||"info"}" style="min-width:64px;justify-content:center">${esc(i.level)}</span><div class="grow"><div style="font-weight:500">${esc(i.title)}</div><div class="faint small">${esc(i.body)}</div>${(i.files||[]).length?`<div class="faint xs mono">${i.files.map(esc).join(" · ")}</div>`:""}</div><span class="faint xs" style="white-space:nowrap">${i.taskId?`MY-${i.taskId} · `:""}${new Date(i.at*1000).toLocaleString()}</span></div>`).join("")}</div></div>`:""}
+  <div class="panels">${u.panels.map(panelHTML).join("")||`<div class="card empty">${ic("home")}<b>No panels</b><span>Add one, or ask the agent: “add a panel showing failed tasks this week”.</span></div>`}</div>`;
+}
+function panelHTML(p){
+  const sugg=p.spec.suggested,pending=p.status!=="active";
+  return`<div class="card panel ${sugg?"sugg":""}"><div class="card-h"><h3>${esc(p.title)}</h3>${pending?'<span class="badge warn">Needs approval</span>':""}<span class="grow"></span>
+    ${pending?`<button class="btn sm primary" onclick="panelAct('${p.id}','approve')">Approve</button>`:""}
+    ${sugg?`<button class="btn sm" onclick="panelAct('${p.id}','keep')">Keep</button><button class="btn sm ghost" onclick="panelAct('${p.id}','dismiss')">Dismiss</button>`:`<button class="btn ghost icon sm" title="Remove" onclick="delPanel('${p.id}')">${ic("x")}</button>`}</div>
+    ${sugg?`<div class="why">${ic("sparkle","width:14px;height:14px;color:var(--accent)")}<span>Suggested by Myelin — ${esc(p.spec.why||"based on recent activity")}</span></div>`:""}
+    <div class="card-b">${pending?`<div class="faint small">Agent-generated HTML runs in a locked sandbox (no network, no access to this page) once you approve it.</div>`:renderPanel(p)}</div>
+    <div class="faint xs" style="padding:0 14px 10px">${esc(p.author==="system"?"Built-in":p.author?.startsWith("advisor")?"Myelin (proactive)":p.author==="human"?"You":"Agent · "+p.author)} · v${p.version}</div></div>`}
+function renderPanel(p){
+  if(p.error)return`<div class="small" style="color:var(--bad)">${esc(p.error)}</div>`;
+  const rows=p.data||[],s=p.spec;
+  if(p.kind==="markdown")return`<div class="muted">${md(s.md||"")}</div>`;
+  if(p.kind==="stat"){const r=rows[0]||{},f=s.field||Object.keys(r).find(k=>typeof r[k]==="number")||Object.keys(r)[0];const d=s.deltaField?r[s.deltaField]:null;
+    return`<div style="font-size:30px;font-weight:600;letter-spacing:-.02em" class="num">${fmt(r[f],s.format)}</div>${s.label?`<div class="faint small">${esc(s.label)}</div>`:""}${d!=null?`<div class="small" style="color:${d>=0?"var(--ok)":"var(--bad)"}">${d>=0?"▲":"▼"} ${fmt(Math.abs(d),s.format)}</div>`:""}`}
+  if(p.kind==="table"){if(!rows.length)return`<div class="empty" style="padding:24px">${ic("inbox")}<span>No rows</span></div>`;const cols=s.columns||Object.keys(rows[0]).map(k=>({key:k,label:k}));
+    return`<div style="max-height:300px;overflow:auto;margin:-14px"><table class="table"><tr>${cols.map(c=>`<th class="${typeof rows[0][c.key]==="number"?"r":""}">${esc(c.label||c.key)}</th>`).join("")}</tr>${rows.map(r=>`<tr>${cols.map(c=>{const v=r[c.key];return`<td class="${typeof v==="number"?"r num":""}">${c.format==="badge"?`<span class="badge">${esc(v)}</span>`:fmt(v,c.format)}</td>`}).join("")}</tr>`).join("")}</table></div>`}
+  if(p.kind==="chart")return chartSVG(rows,s);
+  if(p.kind==="html"){const doc=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><style>${KIT}${kitTokens()}body{display:flow-root}</style><body>${s.html||""}${FRAME_SIZER}</body>`;return`<iframe class="html" sandbox="allow-scripts" srcdoc="${esc(doc)}"></iframe>`}
+  return""}
+async function panelAct(id,a){await api(`/api/ui/panels/${id}/${a}`,{method:"POST"});loadHome()}
+async function delPanel(id){if(await confirmModal("Remove panel?","It can be re-added later from the Add panel dialog or by an agent.","Remove")){await api(`/api/ui/panels/${id}`,{method:"DELETE"});loadHome()}}
+function panelModal(){modal(`<div class="mh"><h3>Add panel</h3></div><div class="mb">
+  <div class="field"><label>Title</label><input class="input" id="pt" placeholder="Failed tasks this week"/></div>
+  <div class="field"><label>Visualization</label><div class="seg" id="pk">${["bar","line","area","donut","table","stat"].map((k,i)=>`<button class="${i?"":"on"}" data-k="${k}">${k}</button>`).join("")}</div></div>
+  <div class="field"><label>Data</label><select class="select" id="ps"><option value="">Custom SQL…</option>${["tasks_by_status","memories_by_kind","sessions_per_day","tokens_per_day","tool_success","docs_by_kind","pending_approvals","recent_failures"].map(s=>`<option>${s}</option>`).join("")}</select></div>
+  <div class="field" id="sqlf"><label>Read-only SQL</label><textarea id="pq2" rows="3" class="mono" placeholder="SELECT status AS label, COUNT(*) AS value FROM tasks GROUP BY 1"></textarea><span class="hint">Single SELECT over tasks, memories, sessions, tool_runs, docs, approvals, spans. Return label + value columns for charts.</span></div>
+  </div><div class="mf"><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" id="padd">Add panel</button></div>`);
+  $("#pk").onclick=e=>{const b=e.target.closest("button");if(!b)return;$$("#pk button").forEach(x=>x.classList.toggle("on",x===b))};
+  $("#ps").onchange=()=>$("#sqlf").style.display=$("#ps").value?"none":"grid";
+  $("#padd").onclick=async()=>{const k=$("#pk .on").dataset.k,title=$("#pt").value.trim()||"Custom panel",src=$("#ps").value;const spec=src?{source:src}:{sql:$("#pq2").value};let kind="chart";if(k==="table"||k==="stat")kind=k;else spec.type=k==="area"?"line":k;
+    try{await api("/api/ui/panels",{method:"POST",body:{id:title.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)||"panel",title,kind,spec}});closeOverlays();loadHome();toast("Panel added",title,"ok")}catch(e){toast("Couldn't add panel",e.message,"bad")}}}
+async function runOp(path,label){toast(`${label} started`,"","info");try{const r=await api(path,{method:"POST"});toast(`${label} finished`,typeof r==="object"?JSON.stringify(r).slice(0,120):"","ok");LOAD[view]?.()}catch(e){toast(`${label} failed`,e.message,"bad")}}
+
+/* ============================================================ board */
+const STATUSES=[["backlog","Backlog"],["todo","Todo"],["in_progress","In progress"],["review","In review"],["done","Done"],["failed","Failed"]];
+let openTaskId=null,curTab="details",boardFilter="";
+const prio=p=>`<span class="prio p${p}" title="Priority ${p}">${[1,2,3].map(i=>`<i class="${3-p>=i||p===0?"f":""}" style="height:${3+i*2.5}px"></i>`).join("")}</span>`;
+async function loadBoard(){
+  actions(`<input class="input" id="bf" placeholder="Filter…" style="width:200px;height:30px" value="${esc(boardFilter)}"/><button class="btn" onclick="runOp('/api/index','Re-index')">Re-index</button><button class="btn primary" onclick="newTaskModal()">${ic("plus")}New task <span class="kbd" style="margin-left:2px">C</span></button>`);
+  $("#bf").oninput=e=>{boardFilter=e.target.value;renderBoard(lastTasks)};
+  renderBoard(await api("/api/tasks"));
+}
+let lastTasks=[];
+function renderBoard(ts){lastTasks=ts;const q=boardFilter.toLowerCase();const f=ts.filter(t=>!q||t.title.toLowerCase().includes(q)||`my-${t.id}`.includes(q)||t.labels.some(l=>l.includes(q)));
+  $("#v-board").innerHTML=`<div style="overflow-x:auto;margin:0 calc(-1*var(--pad));padding:0 var(--pad) 8px"><div class="board">${STATUSES.map(([s,l])=>{const list=f.filter(t=>t.status===s);return`<div class="lane" data-s="${s}"><div class="lane-h"><span class="status-ic s-${s}"></span>${l}<span class="n">${list.length}</span><span class="grow"></span>${s==="backlog"||s==="todo"?`<button class="btn ghost icon sm" title="Add" onclick="newTaskModal('${s}')">${ic("plus")}</button>`:""}</div><div class="lane-b">
+    ${list.map(t=>`<div class="tc" draggable="true" data-id="${t.id}"><div class="k"><span class="mono">MY-${t.id}</span>${t.source!=="manual"?`<span class="badge" style="height:17px">${esc(t.source)}</span>`:""}<span class="grow"></span>${live[t.id]?`<span class="pulse" title="${live[t.id]} working"></span>`:""}</div><div class="t">${esc(t.title)}</div>
+      <div class="m">${prio(t.priority)}${t.labels.slice(0,3).map(l=>`<span class="badge">${esc(l)}</span>`).join("")}${t.branch?`<span class="badge" title="${esc(t.branch)}">${ic("git","width:11px;height:11px")}branch</span>`:""}<span class="grow"></span>${live[t.id]?avatar(live[t.id]):!t.auto?'<span class="faint xs">manual</span>':""}</div></div>`).join("")||`<div class="faint xs" style="padding:8px 4px">${s==="todo"?"Cards here are picked up by agents":s==="review"?"Agent-approved work lands here for you":"Empty"}</div>`}
+    </div></div>`}).join("")}</div></div>`;
+  $$(".tc").forEach(el=>{el.ondragstart=e=>e.dataTransfer.setData("id",el.dataset.id);el.onclick=()=>openTask(+el.dataset.id)});
+  $$(".lane").forEach(c=>{c.ondragover=e=>{e.preventDefault();c.classList.add("drop")};c.ondragleave=()=>c.classList.remove("drop");c.ondrop=async e=>{e.preventDefault();c.classList.remove("drop");const id=e.dataTransfer.getData("id");await api(`/api/tasks/${id}`,{method:"PATCH",body:{status:c.dataset.s,locked_by:null}});if(c.dataset.s==="todo")toast(`MY-${id} queued`,"An agent will pick it up","info");loadBoard()}});
+}
+function newTaskModal(status="backlog"){modal(`<div class="mh"><h3>New task</h3></div><div class="mb">
+  <div class="field"><input class="input" id="nt" placeholder="Task title" style="height:38px;font-size:14px"/></div>
+  <div class="field"><textarea id="nb" rows="5" placeholder="Describe the outcome, constraints and how to verify it. Agents read this."></textarea></div>
+  <div class="row"><select class="select" id="ns" style="width:auto"><option value="backlog" ${status==="backlog"?"selected":""}>Backlog</option><option value="todo" ${status==="todo"?"selected":""}>Todo — agents start now</option></select>
+  <select class="select" id="np" style="width:auto">${[0,1,2,3].map(p=>`<option value="${p}" ${p===2?"selected":""}>${["Urgent","High","Medium","Low"][p]}</option>`).join("")}</select></div></div>
+  <div class="mf"><span class="faint xs grow">⌘↵ to create</span><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" id="nok">Create task</button></div>`);
+  setTimeout(()=>$("#nt").focus(),30);const sub=async()=>{const title=$("#nt").value.trim();if(!title)return;const t=await api("/api/tasks",{method:"POST",body:{title,body:$("#nb").value,status:$("#ns").value,priority:+$("#np").value}});closeOverlays();toast(`Created MY-${t.id}`,title,"ok");if(view==="board")loadBoard()};
+  $("#nok").onclick=sub;$("#modal").onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))sub()}}
+async function openTask(id,tab="details"){
+  openTaskId=id;curTab=tab;const t=await api(`/api/tasks/${id}`);
+  const tabs=[["details","Details"],["thread",`Thread · ${t.comments.length}`],["diff","Changes"],["sessions",`Sessions · ${t.sessions.length}`]];
+  $("#drawer").innerHTML=`<div class="dh"><div class="row"><span class="status-ic s-${t.status}"></span><span class="mono faint">MY-${t.id}</span><span class="grow"></span>
+    ${t.status==="review"&&t.branch?`<button class="btn sm primary" onclick="mergeTask(${t.id})">${ic("check")}Approve &amp; merge</button>`:""}
+    ${t.status!=="todo"&&t.status!=="in_progress"?`<button class="btn sm" onclick="moveTask(${t.id},'todo')">Send to agents</button>`:""}
+    <button class="btn ghost icon sm" onclick="closeOverlays()">${ic("x")}</button></div><h2>${esc(t.title)}</h2></div>
+    <div class="tabs">${tabs.map(([k,l])=>`<button class="${k===tab?"on":""}" onclick="openTask(${id},'${k}')">${l}</button>`).join("")}</div><div class="db" id="tbody"></div>`;
+  const b=$("#tbody");
+  if(tab==="details"){b.innerHTML=`<dl class="props">
+    <dt>Status</dt><dd><select class="select" id="tS" style="width:180px">${STATUSES.map(([s,l])=>`<option value="${s}" ${s===t.status?"selected":""}>${l}</option>`).join("")}</select></dd>
+    <dt>Priority</dt><dd><select class="select" id="tP" style="width:180px">${[0,1,2,3].map(p=>`<option value="${p}" ${p===t.priority?"selected":""}>${["Urgent","High","Medium","Low"][p]}</option>`).join("")}</select></dd>
+    <dt>Agents</dt><dd><label class="row small"><span class="switch"><input type="checkbox" id="tA" ${t.auto?"checked":""}><span></span></span>May pick up automatically</label></dd>
+    <dt>Source</dt><dd class="small">${esc(t.source)}${t.external_ref?` · <span class="mono">${esc(t.external_ref)}</span>`:""}</dd>
+    ${t.branch?`<dt>Branch</dt><dd class="mono small">${esc(t.branch)} · round ${t.rounds}</dd>`:""}
+    ${t.labels.length?`<dt>Labels</dt><dd class="row wrap">${t.labels.map(l=>`<span class="badge">${esc(l)}</span>`).join("")}</dd>`:""}
+    <dt>Updated</dt><dd class="small faint">${ago(t.updated_at)}</dd></dl>
+    <div class="field"><label>Description</label><textarea id="tB" rows="8">${esc(t.body)}</textarea></div>
+    ${t.children?.length?`<div class="field"><label>Subtasks</label>${t.children.map(c=>`<a href="#" class="row small" style="padding:4px 0" onclick="openTask(${c.id});return false"><span class="status-ic s-${c.status}"></span><span class="mono faint">MY-${c.id}</span>${esc(c.title)}</a>`).join("")}</div>`:""}
+    <div class="row"><button class="btn primary" onclick="saveTask(${t.id})">Save changes</button><span class="grow"></span><button class="btn ghost danger" onclick="delTask(${t.id})">Delete</button></div>`}
+  if(tab==="thread"){b.innerHTML=`<div class="thread">${t.comments.map(c=>`<div class="c">${avatar(c.author)}<div><span class="who">${esc(c.author)}</span><span class="when">${ago(c.created_at)}</span><div class="body">${md(c.body)}</div></div></div>`).join("")||`<div class="empty">${ic("chat")}<b>No messages yet</b><span>Planner, coder and reviewer post here. Your comments are read on the next round.</span></div>`}</div>
+    <div class="composer"><textarea id="tC" rows="2" placeholder="Leave guidance for the agents…"></textarea><div class="row"><span class="faint xs grow">⌘↵ to post</span><button class="btn primary sm" onclick="comment(${t.id})">Comment</button></div></div>`;$("#tC").onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))comment(t.id)}}
+  if(tab==="diff"){b.innerHTML=`<div class="skel" style="height:200px"></div>`;const {diff}=await api(`/api/tasks/${id}/diff`);b.innerHTML=diff.trim()?`<pre class="diff">${diff.split("\n").map(l=>`<span class="${l.startsWith("+")&&!l.startsWith("+++")?"a":l.startsWith("-")&&!l.startsWith("---")?"d":l.startsWith("@@")?"h":""}">${esc(l)}</span>`).join("\n")}</pre>`:`<div class="empty">${ic("git")}<b>No changes yet</b></div>`}
+  if(tab==="sessions"){b.innerHTML=t.sessions.length?`<table class="table">${t.sessions.map(s=>`<tr class="click" onclick="closeOverlays();go('traces');openSession(${s.id})"><td>${avatar(s.role)}</td><td><b style="font-weight:500">${esc(s.role)}</b><div class="faint xs mono">${esc(s.model)}</div></td><td>${statusBadge(s.status)}</td><td class="r num faint">${fmt(s.tokens_in+s.tokens_out,"tokens")} tok</td></tr>`).join("")}</table>`:`<div class="empty">${ic("activity")}<b>No agent sessions yet</b></div>`}
+  openDrawer();
+}
+const statusBadge=s=>`<span class="badge ${s==="ok"?"ok":s==="error"?"bad":"warn"}">${s==="ok"?"completed":s}</span>`;
+async function saveTask(id){await api(`/api/tasks/${id}`,{method:"PATCH",body:{status:$("#tS").value,priority:+$("#tP").value,auto:$("#tA").checked?1:0,body:$("#tB").value}});toast("Saved",`MY-${id}`,"ok")}
+async function moveTask(id,s){await api(`/api/tasks/${id}`,{method:"PATCH",body:{status:s,locked_by:null}});toast(`MY-${id} → ${s}`,"","ok");openTask(id,curTab)}
+async function comment(id){const b=$("#tC").value.trim();if(!b)return;await api(`/api/tasks/${id}/comments`,{method:"POST",body:{body:b}});openTask(id,"thread")}
+async function delTask(id){if(await confirmModal(`Delete MY-${id}?`,"The card, its thread and links are removed. Branches stay in git.","Delete")){await api(`/api/tasks/${id}`,{method:"DELETE"});closeOverlays();loadBoard()}}
+async function mergeTask(id){if(!await confirmModal("Merge into your current branch?","Commits the task branch and merges it with --no-ff. Resolve conflicts manually if any.","Merge"))return;try{await api(`/api/tasks/${id}/merge`,{method:"POST"});toast("Merged",`MY-${id}`,"ok");openTask(id)}catch(e){toast("Merge failed",e.message,"bad")}}
+
+/* ============================================================ chat (AG-UI) */
+let history=[],threadId="ui-"+Date.now().toString(36),chatBusy=false;
+function loadChat(){
+  actions(`<div class="seg" id="role">${["default","planner","coder","reviewer"].map((r,i)=>`<button class="${i?"":"on"}" data-r="${r}">${r==="default"?"Assistant":r[0].toUpperCase()+r.slice(1)}</button>`).join("")}</div><button class="btn ghost" onclick="history=[];$('#msgs').innerHTML='';chatEmpty()">New chat</button>`);
+  $("#role").onclick=e=>{const b=e.target.closest("button");if(b)$$("#role button").forEach(x=>x.classList.toggle("on",x===b))};
+  if(!$("#msgs")){$("#v-chat").innerHTML=`<div class="chat"><div class="msgs" id="msgs"></div><div class="composer"><textarea id="ci" rows="2" placeholder="Ask about the codebase, or describe a change…"></textarea><div class="row"><span class="faint xs grow">Streams over AG-UI · risky actions ask for approval inline · ⌘↵ to send</span><button class="btn primary sm" id="cs">${ic("send")}Send</button></div></div></div>`;
+    $("#ci").onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))sendChat()};$("#cs").onclick=sendChat;chatEmpty()}
+  setTimeout(()=>$("#ci").focus(),30)}
+function chatEmpty(){if(history.length)return;$("#msgs").innerHTML=`<div class="empty" style="padding-top:12vh">${ic("chat")}<b>Ask Myelin anything about this codebase</b><span>It searches code, Jira, email, meetings and its own memory first.</span><div class="row wrap" style="justify-content:center;margin-top:8px">${["Where is authentication handled?","What did we decide about the database?","Add a panel showing token usage per day"].map(s=>`<button class="btn sm" onclick="$('#ci').value=this.textContent;sendChat()">${s}</button>`).join("")}</div></div>`}
+async function sendChat(){
+  if(chatBusy)return;const text=$("#ci").value.trim();if(!text)return;$("#ci").value="";if(!history.length)$("#msgs").innerHTML="";chatBusy=true;
+  const add=(who,role)=>{const d=document.createElement("div");d.className="m";d.innerHTML=`${avatar(role)}<div><div class="who">${who}</div><div class="txt"></div></div>`;$("#msgs").append(d);return d.querySelector(".txt")};
+  add("You","human").textContent=text;history.push({id:crypto.randomUUID(),role:"user",content:text});
+  const box=add("Myelin",$("#role .on")?.dataset.r||"default");let txt="",tools={},order=[];box.innerHTML=`<div class="skel" style="width:40%"></div>`;
+  const render=()=>{box.innerHTML=order.map(id=>{const t=tools[id];return`<div class="toolrow" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">${t.result==null?'<span class="pulse" style="background:var(--accent)"></span>':ic(t.err?"x":"check",`width:13px;height:13px;color:${t.err?"var(--bad)":"var(--ok)"}`)}<span class="nm">${esc(t.name)}</span><span class="faint mono xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.args.slice(0,90))}</span></div><div class="toolout" hidden><pre>${esc(t.args)}${t.result!=null?"\n\n"+esc(t.result):""}</pre></div>${t.subs?`<div class="subs">${Object.values(t.subs).map(s=>`<div>${s.state==="running"?'<span class="pulse" style="background:var(--accent)"></span>':ic(s.state==="done"?"check":"x",`width:12px;height:12px;color:var(--${s.state==="done"?"ok":"bad"})`)}<span>${esc(s.title)}</span><span class="faint mono xs">${s.state==="running"?esc(s.detail||"starting"):s.state}</span></div>`).join("")}</div>`:""}${Object.values(t.apprs||{}).filter(a=>!a.done).map(a=>`<div class="approve"><div class="row"><b>Approval needed</b><span class="faint small">${esc(a.reason)}</span></div><pre style="margin:8px 0">${esc(JSON.stringify(a.args,null,2))}</pre><div class="row"><button class="btn primary sm" onclick="decide(${a.approvalId},true)">Approve</button><button class="btn sm" onclick="decide(${a.approvalId},false)">Deny</button></div></div>`).join("")}`}).join("")+(txt?`<div>${md(txt)}</div>`:order.length?"":`<div class="skel" style="width:40%"></div>`);$("#msgs").scrollTop=1e9};
+  try{const res=await fetch(wsq("/agui"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({threadId,runId:crypto.randomUUID(),messages:history,tools:[],context:[],state:{},forwardedProps:{role:$("#role .on")?.dataset.r||"default"}})});
+    const reader=res.body.getReader(),dec=new TextDecoder();let buf="";
+    while(true){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf("\n\n"))>=0){const line=buf.slice(0,i).split("\n").find(l=>l.startsWith("data: "));buf=buf.slice(i+2);if(!line)continue;const e=JSON.parse(line.slice(6));
+      if(e.type==="TEXT_MESSAGE_CONTENT")txt+=(txt?"\n\n":"")+e.delta;
+      else if(e.type==="TOOL_CALL_START"){tools[e.toolCallId]={name:e.toolCallName,args:""};order.push(e.toolCallId)}
+      else if(e.type==="TOOL_CALL_ARGS")tools[e.toolCallId].args+=e.delta;
+      else if(e.type==="TOOL_CALL_RESULT"&&tools[e.toolCallId]){tools[e.toolCallId].result=e.content;tools[e.toolCallId].err=/^(Error|Denied|The human declined)/.test(e.content)}
+      else if(e.type==="CUSTOM"&&e.name==="approval_requested"){const t=tools[order.at(-1)];if(t)(t.apprs??={})[e.value.approvalId]={...e.value}}
+      else if(e.type==="CUSTOM"&&e.name==="subagent"){const t=tools[order.at(-1)];if(t)(t.subs??={})[`${e.value.n}:${e.value.title}`]=e.value}
+      else if(e.type==="CUSTOM"&&e.name==="approval_resolved")Object.values(tools).forEach(t=>{const a=t.apprs?.[e.value.approvalId];if(a)a.done=true});
+      else if(e.type==="RUN_ERROR")txt+=`\n\n**Error:** ${e.message}`;render()}}}
+  catch(e){txt+=`\n\n**Error:** ${e.message}`;render()}
+  history.push({id:crypto.randomUUID(),role:"assistant",content:txt});chatBusy=false}
+async function decide(id,approve){let note="";if(!approve){note=await promptModal("Deny action","Tell the agent why (optional) — it will choose another approach.")??"";}await api(`/api/approvals/${id}`,{method:"POST",body:{approve,note}});toast(approve?"Approved":"Denied",`Request #${id}`,approve?"ok":"warn")}
+
+/* ============================================================ approvals */
+async function loadApprovals(){
+  const all=await api("/api/approvals"),pend=all.filter(a=>a.status==="pending"),past=all.filter(a=>a.status!=="pending");
+  $("#crumb").textContent=pend.length?`${pend.length} waiting`:"";
+  $("#v-approvals").innerHTML=`<div style="max-width:980px">${pend.length?pend.map(a=>`<div class="card" style="margin-bottom:12px;border-color:color-mix(in srgb,var(--warn) 35%,var(--border))"><div class="card-h"><span class="dot" style="color:var(--warn)"></span><h3 class="mono">${esc(a.tool)}</h3><span class="faint small">${esc(a.reason)}</span><span class="grow"></span><span class="faint xs">${a.task_id?`MY-${a.task_id} · `:""}${ago(a.created_at)}</span></div>
+      <div class="card-b"><pre>${esc(JSON.stringify(JSON.parse(a.args),null,2))}</pre><div class="row" style="margin-top:12px"><input class="input" id="an${a.id}" placeholder="Note to the agent (optional)"/><button class="btn" onclick="decideA(${a.id},false)">Deny</button><button class="btn primary" onclick="decideA(${a.id},true)">${ic("check")}Approve</button></div></div></div>`).join("")
+      :`<div class="card empty">${ic("shield")}<b>Nothing needs your attention</b><span>Agents pause here when an action matches an <code>ask</code> rule in Settings → Safety.</span></div>`}
+    <h3 style="margin:28px 0 10px;font-size:13px">Audit log</h3><div class="card">${past.length?`<table class="table"><tr><th>#</th><th>Action</th><th>Rule</th><th>Decision</th><th>By</th><th class="r">When</th></tr>${past.map(a=>`<tr><td class="faint num">${a.id}</td><td class="mono">${esc(a.tool)}</td><td class="small muted">${esc(a.reason)}</td><td><span class="badge ${a.status==="approved"?"ok":a.status==="denied"?"bad":""}">${a.status}</span></td><td class="small">${esc(a.decided_by||"—")}</td><td class="r faint small">${ago(a.decided_at)}</td></tr>`).join("")}</table>`:`<div class="empty">No decisions yet</div>`}</div></div>`}
+async function decideA(id,approve){await api(`/api/approvals/${id}`,{method:"POST",body:{approve,note:$("#an"+id).value}});loadApprovals();refreshCounts()}
+
+/* ============================================================ brain: memory graph */
+let G={nodes:[],edges:[]},cam={x:0,y:0,k:1},sel=null,hov=null,heat=0,brainMode="graph",cv,cx;
+const kindColor=k=>css("--"+(k||"fact"));
+async function loadBrain(){
+  actions(`<div class="seg" id="bm"><button class="${brainMode==="graph"?"on":""}" data-m="graph">Graph</button><button class="${brainMode==="list"?"on":""}" data-m="list">List</button></div><button class="btn" onclick="runOp('/api/study','Study tick')">${ic("sparkle")}Study now</button><button class="btn primary" onclick="newNote()">${ic("plus")}New note</button>`);
+  $("#bm").onclick=e=>{const b=e.target.closest("button");if(!b)return;brainMode=b.dataset.m;loadBrain()};
+  const g=await api("/api/memories/graph");const old=new Map(G.nodes.map(n=>[n.id,n]));
+  g.nodes.forEach((n,i)=>{const o=old.get(n.id);const a=i*2.399;n.x=o?.x??Math.cos(a)*Math.sqrt(i+1)*28;n.y=o?.y??Math.sin(a)*Math.sqrt(i+1)*28;n.vx=n.vy=0;n.r=4+Math.min(9,Math.sqrt(n.strength*2+n.hits))});G=g;heat=1;
+  $("#crumb").textContent=`${g.nodes.length} notes · ${g.edges.length} links${g.unresolved.length?` · ${g.unresolved.length} unresolved`:""}`;
+  api("/api/brains").then(b=>{const ext=b.connected.filter(x=>x.scope==="connected");$("#crumb").textContent+=` · brain ${b.home==="global"?"outside the repo":"in .myelin"}${ext.length?` · connected: ${ext.map(x=>x.label).join(", ")}`:""}${b.searchAlways?" · always searched":""}`}).catch(()=>{});
+  if(!$("#bq"))$("#v-brain").innerHTML=`<div class="row" style="margin-bottom:12px"><div style="position:relative;flex:1;max-width:420px"><input class="input" id="bq" placeholder="Filter notes…" style="padding-left:32px"/><span style="position:absolute;left:10px;top:8px;color:var(--text-3)">${ic("search","width:15px;height:15px")}</span></div>
+    <select class="select" id="bk" style="width:150px"><option value="">All kinds</option>${["fact","lesson","pitfall","preference","decision"].map(k=>`<option>${k}</option>`).join("")}</select>
+    <span class="grow"></span>${[["wiki","Wiki links",1],["semantic","Semantic",1],["file","Shared files",0],["session","Same session",0]].map(([k,l,c])=>`<label class="row small muted"><span class="switch"><input type="checkbox" data-e="${k}" ${c?"checked":""}><span></span></span>${l}</label>`).join("")}</div>
+    <div class="brain"><div class="gwrap" id="gw"><canvas id="graph"></canvas><div id="blist" style="display:none;position:absolute;inset:0;overflow:auto;background:var(--surface)"></div>
+      <div class="legend">${["fact","lesson","pitfall","preference","decision"].map(k=>`<span class="row" style="gap:5px"><span class="dot" style="color:var(--${k})"></span>${k}</span>`).join("")}</div>
+      <div class="zoom"><button class="btn icon sm" onclick="cam.k*=1.25">+</button><button class="btn icon sm" onclick="cam.k/=1.25">−</button><button class="btn icon sm" title="Fit" onclick="fit()">⤢</button></div></div>
+      <div class="card inspector" id="insp"><div class="empty" style="height:100%;justify-content:center">${ic("brain")}<b>Select a note</b><span>Click a node to read, edit and follow its links.<br/>Notes connect with <code>[[Wiki Links]]</code>, shared files and meaning.</span></div></div></div>`,initGraph();
+  $("#graph").style.display=brainMode==="graph"?"block":"none";$("#blist").style.display=brainMode==="list"?"block":"none";
+  if(brainMode==="list")renderList();else{fit();draw()}}
+function renderList(){const vis=visibleFn();$("#blist").innerHTML=`<table class="table"><tr><th>Note</th><th>Kind</th><th class="r">Strength</th><th class="r">Recalls</th></tr>${G.nodes.filter(vis).map(n=>`<tr class="click" onclick="openNote(${n.id})"><td><b style="font-weight:500">${esc(n.title||"")}</b><div class="muted small">${esc(n.text.slice(0,140))}</div></td><td><span class="badge" style="color:var(--${n.kind})"><span class="dot"></span>${n.kind}</span></td><td class="r num">${n.strength.toFixed(1)}</td><td class="r num">${n.hits}</td></tr>`).join("")}</table>`}
+function initGraph(){cv=$("#graph");cx=cv.getContext("2d");
+  $("#bq").oninput=$("#bk").onchange=()=>{heat=Math.max(heat,.3);brainMode==="list"?renderList():draw()};$$("[data-e]").forEach(i=>i.onchange=()=>{heat=1;draw()});
+  let drag=null;cv.onmousedown=e=>{const n=pick(e);drag=n?{n,moved:false}:{pan:1,x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y};cv.style.cursor="grabbing"};
+  window.addEventListener("mousemove",e=>{if(!drag){if(view==="brain"&&e.target===cv){const n=pick(e);if(n!==hov){hov=n;draw()}cv.style.cursor=n?"pointer":"grab"}return}if(drag.n){const p=world(e);drag.n.x=p.x;drag.n.y=p.y;drag.moved=true;heat=Math.max(heat,.15)}else{cam.x=drag.cx+e.clientX-drag.x;cam.y=drag.cy+e.clientY-drag.y}draw()});
+  window.addEventListener("mouseup",()=>{if(drag?.n&&!drag.moved)openNote(drag.n.id);drag=null;if(cv)cv.style.cursor="grab"});
+  cv.onwheel=e=>{e.preventDefault();const f=e.deltaY<0?1.1:.9;cam.k=Math.max(.15,Math.min(6,cam.k*f));draw()};
+  new ResizeObserver(()=>{draw()}).observe($("#gw"))}
+function edgesOn(){const on={};$$("[data-e]").forEach(i=>on[i.dataset.e]=i.checked);return G.edges.filter(e=>on[e.kind])}
+function visibleFn(){const k=$("#bk")?.value,q=($("#bq")?.value||"").toLowerCase();return n=>(!k||n.kind===k)&&(!q||n.text.toLowerCase().includes(q)||(n.title||"").toLowerCase().includes(q))}
+function world(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left-r.width/2-cam.x)/cam.k,y:(e.clientY-r.top-r.height/2-cam.y)/cam.k}}
+function pick(e){const p=world(e),vis=visibleFn();let best=null,bd=1e9;for(const n of G.nodes){if(!vis(n))continue;const d=(n.x-p.x)**2+(n.y-p.y)**2;if(d<(n.r+6/cam.k)**2&&d<bd){bd=d;best=n}}return best}
+function fit(){if(!G.nodes.length||!cv)return;const xs=G.nodes.map(n=>n.x),ys=G.nodes.map(n=>n.y),r=cv.getBoundingClientRect();const w=Math.max(...xs)-Math.min(...xs)+80,h=Math.max(...ys)-Math.min(...ys)+80;cam.k=Math.max(.3,Math.min(2.2,Math.min(r.width/w,r.height/h)));cam.x=-(Math.max(...xs)+Math.min(...xs))/2*cam.k;cam.y=-(Math.max(...ys)+Math.min(...ys))/2*cam.k;draw()}
+function tick(){const ns=G.nodes,by=new Map(ns.map(n=>[n.id,n])),es=edgesOn();
+  for(let i=0;i<ns.length;i++)for(let j=i+1;j<ns.length;j++){const a=ns[i],b=ns[j],dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy+1;if(d2>60000)continue;const f=600/d2*heat;a.vx+=dx*f;a.vy+=dy*f;b.vx-=dx*f;b.vy-=dy*f}
+  for(const e of es){const a=by.get(e.src),b=by.get(e.dst);if(!a||!b)continue;const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,L=e.kind==="wiki"?70:100,f=(d-L)*.02*heat*(e.weight||1)/d;a.vx+=dx*f;a.vy+=dy*f;b.vx-=dx*f;b.vy-=dy*f}
+  for(const n of ns){n.vx-=n.x*.003*heat;n.vy-=n.y*.003*heat;n.x+=n.vx;n.y+=n.vy;n.vx*=.55;n.vy*=.55}heat*=.985}
+let raf=0;function draw(){cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)}
+function frame(){if(view!=="brain"||brainMode!=="graph"||!cv)return;const r=cv.getBoundingClientRect(),dpr=devicePixelRatio;if(cv.width!==r.width*dpr||cv.height!==r.height*dpr){cv.width=r.width*dpr;cv.height=r.height*dpr}
+  if(heat>.02)tick();cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,cv.width,cv.height);cx.setTransform(dpr*cam.k,0,0,dpr*cam.k,cv.width/2+cam.x*dpr,cv.height/2+cam.y*dpr);
+  const vis=visibleFn(),by=new Map(G.nodes.map(n=>[n.id,n])),focus=sel||hov,nb=focus?new Set([focus.id,...G.edges.filter(e=>e.src===focus.id||e.dst===focus.id).flatMap(e=>[e.src,e.dst])]):null;
+  const edgeC=css("--border-strong"),hiC=css("--accent"),txt=css("--text-2"),txtStrong=css("--text"),bg=css("--surface");
+  for(const e of edgesOn()){const a=by.get(e.src),b=by.get(e.dst);if(!a||!b||!vis(a)||!vis(b))continue;const hot=nb&&nb.has(a.id)&&nb.has(b.id)&&(a===focus||b===focus);cx.globalAlpha=nb&&!hot?.25:1;cx.strokeStyle=hot?hiC:edgeC;cx.lineWidth=(hot?1.6:e.kind==="wiki"?1.2:.9)/cam.k;cx.setLineDash(e.kind==="semantic"?[4/cam.k,4/cam.k]:e.kind==="file"?[1/cam.k,4/cam.k]:[]);cx.beginPath();cx.moveTo(a.x,a.y);cx.lineTo(b.x,b.y);cx.stroke()}
+  cx.setLineDash([]);
+  for(const n of G.nodes){if(!vis(n))continue;cx.globalAlpha=nb&&!nb.has(n.id)?.22:1;cx.beginPath();cx.arc(n.x,n.y,n.r,0,7);cx.fillStyle=kindColor(n.kind);cx.fill();cx.lineWidth=2/cam.k;cx.strokeStyle=bg;cx.stroke();if(n===sel){cx.beginPath();cx.arc(n.x,n.y,n.r+4/cam.k,0,7);cx.strokeStyle=hiC;cx.lineWidth=1.5/cam.k;cx.stroke()}
+    const showLabel=n.title||cam.k>1.4||n===hov||n===sel||(nb&&nb.has(n.id));if(showLabel){cx.font=`${(n===sel||n===hov?600:500)} ${11.5/cam.k}px Inter,system-ui`;cx.fillStyle=n===sel||n===hov?txtStrong:txt;cx.fillText((n.title||n.label).slice(0,42),n.x+n.r+5/cam.k,n.y+4/cam.k)}}
+  cx.globalAlpha=1;if(heat>.02)raf=requestAnimationFrame(frame)}
+async function openNote(id){const m=await api(`/api/memories/${id}`);sel=G.nodes.find(n=>n.id===id)||null;draw();
+  $("#insp").innerHTML=`<div class="card-h"><span class="badge" style="color:var(--${m.kind})"><span class="dot"></span>${m.kind}</span><span class="faint xs mono">#${m.id}</span><span class="grow"></span><button class="btn ghost sm" id="ed">Edit</button><button class="btn ghost icon sm" title="Forget" onclick="forgetNote(${m.id})">${ic("x")}</button></div>
+  <div class="card-b"><h2 style="margin:0 0 6px;font-size:16px;letter-spacing:-.01em">${esc(m.title||"Untitled note")}</h2><div class="row faint xs" style="margin-bottom:14px;gap:12px"><span>strength ${m.strength.toFixed(1)}</span><span>${m.hits} recalls</span><span>${esc(m.origin||"")}</span></div>
+  <div id="nv" style="line-height:1.6">${md(m.text)}</div>
+  <div id="ne" style="display:none"><div class="field"><input class="input" id="mt" value="${esc(m.title||"")}" placeholder="Title (turns this into a wiki page)"/></div><div class="field"><select class="select" id="mk">${["fact","lesson","pitfall","preference","decision"].map(k=>`<option ${k===m.kind?"selected":""}>${k}</option>`).join("")}</select></div><div class="field"><textarea id="mx" rows="9">${esc(m.text)}</textarea><span class="hint">Link notes with [[Title]].</span></div><div class="row"><button class="btn primary sm" onclick="saveNote(${m.id})">Save</button><button class="btn ghost sm" onclick="openNote(${m.id})">Cancel</button></div></div>
+  ${m.files.length?`<div class="faint xs" style="margin:18px 0 6px;font-weight:600;letter-spacing:.05em">FILES</div>${m.files.map(f=>`<div class="mono small muted">${esc(f)}</div>`).join("")}`:""}
+  <div class="faint xs" style="margin:18px 0 6px;font-weight:600;letter-spacing:.05em">LINKS</div>${m.links.length?m.links.map(l=>`<a href="#" class="row small" style="padding:5px 0;color:var(--text-2)" onclick="openNote(${l.id});return false"><span class="badge" style="height:18px">${l.dir==="in"?"←":"→"} ${l.kind}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.label)}</span></a>`).join(""):`<div class="faint small">No links yet.</div>`}</div>`;
+  $("#ed").onclick=()=>{$("#nv").style.display="none";$("#ne").style.display="block"}}
+async function saveNote(id){await api(`/api/memories/${id}`,{method:"PATCH",body:{title:$("#mt").value||null,kind:$("#mk").value,text:$("#mx").value}});toast("Note saved","","ok");await loadBrain();openNote(id)}
+async function forgetNote(id){if(await confirmModal("Forget this note?","It is removed from memory and the graph. Agents will no longer recall it.","Forget")){await api(`/api/memories/${id}`,{method:"DELETE"});sel=null;loadBrain()}}
+function newNote(){modal(`<div class="mh"><h3>New note</h3></div><div class="mb"><div class="field"><input class="input" id="nnt" placeholder="Title (optional — makes it a wiki page)"/></div><div class="field"><select class="select" id="nnk">${["fact","decision","preference","lesson","pitfall"].map(k=>`<option>${k}</option>`).join("")}</select></div><div class="field"><textarea id="nnx" rows="6" placeholder="What should every agent know? Link with [[Other Note]]."></textarea></div></div><div class="mf"><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" id="nnok">Save note</button></div>`);
+  $("#nnok").onclick=async()=>{const text=$("#nnx").value.trim();if(!text)return;const r=await api("/api/memories",{method:"POST",body:{kind:$("#nnk").value,text,title:$("#nnt").value.trim()||undefined}});closeOverlays();if(view!=="brain")go("brain");await loadBrain();openNote(r.id)}}
+function gotoNote(t){if(view!=="brain")go("brain");setTimeout(()=>{const n=G.nodes.find(n=>(n.title||"").toLowerCase()===t.toLowerCase());if(n){openNote(n.id);cam.x=-n.x*cam.k;cam.y=-n.y*cam.k;draw()}else toast("Unresolved link",`No note titled “${t}” yet`,"warn")},250)}
+
+/* ============================================================ search */
+let sT;function loadSearch(){if(!$("#sq")){$("#v-search").innerHTML=`<div style="max-width:980px"><div class="row" style="margin-bottom:14px"><div style="position:relative;flex:1"><input class="input" id="sq" placeholder="Search code, Jira, email, meetings…" style="height:40px;font-size:14px;padding-left:38px"/><span style="position:absolute;left:12px;top:11px;color:var(--text-3)">${ic("search","width:17px;height:17px")}</span></div>
+  <div class="seg" id="sk">${[["","All"],["code","Code"],["jira","Jira"],["email","Email"],["meeting","Meetings"]].map(([k,l],i)=>`<button class="${i?"":"on"}" data-k="${k}">${l}</button>`).join("")}</div></div><div id="sr"></div></div>`;
+  $("#sq").oninput=()=>{clearTimeout(sT);sT=setTimeout(doSearch,160)};$("#sk").onclick=e=>{const b=e.target.closest("button");if(!b)return;$$("#sk button").forEach(x=>x.classList.toggle("on",x===b));doSearch()};
+  $("#sr").innerHTML=`<div class="empty">${ic("search")}<b>Hybrid search</b><span>Keyword + symbol + semantic + what helped agents before. Try a function name or a question.</span></div>`}setTimeout(()=>$("#sq").focus(),30)}
+async function doSearch(){const q=$("#sq").value.trim();if(!q){$("#sr").innerHTML="";return}const t0=performance.now(),k=$("#sk .on").dataset.k;const hits=await api(`/api/search?q=${encodeURIComponent(q)}&kinds=${k}`);
+  $("#sr").innerHTML=`<div class="faint small" style="margin-bottom:10px">${hits.length} results · ${Math.round(performance.now()-t0)} ms</div>`+(hits.map(h=>`<div class="card" style="margin-bottom:10px"><div class="card-h"><span class="badge ${h.kind==="code"?"accent":"info"}">${h.kind}</span><b class="mono" style="font-weight:500">${esc(h.kind==="code"?`${h.source}:${h.start_line}–${h.end_line}`:h.title||h.source)}</b>${h.symbol?`<span class="faint mono small">${esc(h.symbol)}</span>`:""}<span class="grow"></span>${h.why.map(w=>`<span class="badge" title="matched via ${w}">${w}</span>`).join("")}<button class="btn ghost icon sm" title="Copy path" onclick="copy('${esc(h.source)}')">${ic("copy")}</button></div><pre style="border:0;border-radius:0 0 var(--radius) var(--radius);max-height:260px">${esc(h.snippet)}</pre></div>`).join("")||`<div class="empty">No results</div>`)}
+
+/* ============================================================ forge */
+async function loadForge(){const {tools,skills}=await api("/api/forge");
+  $("#v-forge").innerHTML=`<div style="max-width:1100px"><p class="muted" style="margin:0 0 16px">Tools and playbooks the agents built for themselves. Every tool passes a static gate and sandboxed tests; anything beyond read access needs your approval. Tools that start failing switch off automatically.</p>
+  <div class="card" style="margin-bottom:18px"><div class="card-h"><h3>Tools</h3><span class="faint small">${tools.length}</span></div>${tools.length?`<table class="table"><tr><th>Tool</th><th>Status</th><th>Capabilities</th><th class="r">Runs</th><th class="r">Success</th><th></th></tr>${tools.map(t=>`<tr><td><b class="mono" style="font-weight:500">${esc(t.name)}</b> <span class="faint xs">v${t.version}</span><div class="muted small">${esc(t.spec.description)}</div><div class="faint xs">by ${esc(t.author||"?")}</div></td>
+    <td><span class="badge ${t.status==="active"?"ok":t.status==="pending"?"warn":t.status==="failed"||t.status==="disabled"?"bad":""}">${t.status}</span></td><td>${t.capabilities.map(c=>`<span class="badge ${c==="read"?"":"warn"}">${c}</span>`).join(" ")}</td><td class="r num">${t.stats.n}</td><td class="r num">${t.stats.n?fmt(100*t.stats.ok/t.stats.n,"percent"):"—"}</td>
+    <td class="r"><div class="row" style="justify-content:flex-end">${t.status==="pending"?`<button class="btn sm primary" onclick="forgeAct('${t.name}','approve')">Approve</button><button class="btn sm" onclick="forgeAct('${t.name}','reject')">Reject</button>`:""}${t.status==="active"?`<button class="btn sm" onclick="forgeAct('${t.name}','disable')">Disable</button>`:""}${t.status==="disabled"?`<button class="btn sm" onclick="forgeAct('${t.name}','approve')">Enable</button>`:""}${t.version>1?`<button class="btn sm ghost" onclick="forgeAct('${t.name}','rollback')">Roll back</button>`:""}<button class="btn sm ghost" onclick='showReport(${JSON.stringify(JSON.stringify(t.report))})'>Report</button></div></td></tr>`).join("")}</table>`:`<div class="empty">${ic("hammer")}<b>No forged tools yet</b><span>When agents repeat the same work, they propose a tool here.</span></div>`}</div>
+  <div class="card"><div class="card-h"><h3>Skills</h3><span class="faint small">${skills.length}</span></div>${skills.length?`<table class="table"><tr><th>Skill</th><th>Status</th><th>Version</th><th></th></tr>${skills.map(s=>`<tr><td><b style="font-weight:500">${esc(s.name)}</b><div class="muted small">${esc(s.description)}</div></td><td><span class="badge ${s.status==="active"?"ok":"warn"}">${s.status}</span></td><td class="num">v${s.version}</td><td class="r"><div class="row" style="justify-content:flex-end"><button class="btn sm ghost" onclick='showSkill(${JSON.stringify(JSON.stringify(s))})'>Read</button>${s.status==="active"?`<button class="btn sm" onclick="skillAct('${s.name}','disable')">Disable</button>`:`<button class="btn sm primary" onclick="skillAct('${s.name}','enable')">Enable</button>`}</div></td></tr>`).join("")}</table>`:`<div class="empty">${ic("sparkle")}<b>No skills yet</b><span>Reflection turns successful multi-step procedures into playbooks.</span></div>`}</div></div>`}
+async function forgeAct(n,a){await api(`/api/forge/tools/${n}/${a}`,{method:"POST"});toast(`${n}: ${a}`,"","ok");loadForge()}
+async function skillAct(n,a){await api(`/api/forge/skills/${n}/${a}`,{method:"POST"});loadForge()}
+function showReport(j){modal(`<div class="mh"><h3>Gate &amp; test report</h3></div><div class="mb"><pre>${esc(JSON.stringify(JSON.parse(j),null,2))}</pre></div><div class="mf"><button class="btn" onclick="closeOverlays()">Close</button></div>`)}
+function showSkill(j){const s=JSON.parse(j);modal(`<div class="mh"><h3>${esc(s.name)}</h3><div class="faint small">${esc(s.description)}</div></div><div class="mb" style="max-height:60vh;overflow:auto;line-height:1.6">${md(s.body)}</div><div class="mf"><button class="btn" onclick="closeOverlays()">Close</button></div>`)}
+
+/* ============================================================ traces */
+async function loadTraces(){actions(`<button class="btn" onclick="runOp('/api/evolve','Evolve')">${ic("sparkle")}Run evolve</button>`);
+  const [st,ss]=await Promise.all([api("/api/trajectory"),api("/api/sessions")]);
+  $("#v-traces").innerHTML=`<div class="kpis">${[["Sessions",st.sessions],["Avg steps",st.avgSteps],["Tool errors",fmt(st.toolErrorRate*100,"percent")],["Loops caught",st.loopSessions],["Step-limit hits",st.stepLimitHits],["Model latency",fmt(st.avgLlmMs,"ms")],["Wasted re-reads",st.wastedReads]].map(([l,v])=>`<div class="card kpi"><div class="l">${l}</div><div class="v num">${v}</div></div>`).join("")}</div>
+  <div class="grid" style="display:grid;grid-template-columns:400px 1fr;gap:12px"><div class="card" style="max-height:calc(100vh - 260px);overflow:auto">${ss.length?`<table class="table">${ss.map(s=>`<tr class="click" onclick="openSession(${s.id})" id="sr${s.id}"><td>${avatar(s.role)}</td><td><div class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px">${esc(s.prompt||"")}</div><div class="faint xs">#${s.id} · ${ago(s.started_at)} · ${fmt(s.tokens_in+s.tokens_out,"tokens")} tok</div></td><td class="r">${statusBadge(s.status)}</td></tr>`).join("")}</table>`:`<div class="empty">${ic("activity")}<b>No sessions yet</b></div>`}</div>
+  <div class="card" id="tr" style="max-height:calc(100vh - 260px);overflow:auto"><div class="empty" style="height:100%;justify-content:center">${ic("activity")}<b>Select a session</b><span>See every model call, tool run, retrieval and approval wait on a timeline.</span></div></div></div>`}
+async function openSession(id){if(!$("#tr")){await loadTraces()}$$("#v-traces tr").forEach(r=>r.style.background="");const row=$("#sr"+id);if(row)row.querySelectorAll("td").forEach(td=>td.style.background="var(--surface-2)");
+  const {messages,trace}=await api(`/api/sessions/${id}`);if(!trace.length){$("#tr").innerHTML=`<div class="empty">No spans</div>`;return}
+  const t0=Math.min(...trace.map(s=>s.start_ms)),t1=Math.max(...trace.map(s=>s.end_ms||s.start_ms)),span=Math.max(1,t1-t0);
+  const col=n=>n==="llm"?"var(--accent)":n==="retrieve"?"var(--violet)":n==="approval"?"var(--warn)":n==="run"?"var(--border-strong)":"var(--ok)";
+  $("#tr").innerHTML=`<div class="card-h"><h3>Session #${id}</h3><span class="faint small">${fmt(span,"ms")}</span><span class="grow"></span><a class="btn sm ghost" href="${wsq(`/api/sessions/${id}/otlp`)}" target="_blank">${ic("download")}OTLP</a></div><div class="card-b">
+    ${trace.map(s=>`<div class="wf" data-t="${esc(s.name)} · ${s.ms??"?"}ms ${esc(JSON.stringify(s.attrs).slice(0,160))}"><span class="mono xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${s.ok===0?"color:var(--bad)":""}">${esc(s.name)}</span><div class="bar"><i style="left:${(s.start_ms-t0)/span*100}%;width:${Math.max(.5,((s.end_ms||s.start_ms)-s.start_ms)/span*100)}%;background:${s.ok===0?"var(--bad)":col(s.name)}"></i></div><span class="r faint xs num" style="text-align:right">${s.ms!=null?fmt(s.ms,"ms"):""}</span></div>`).join("")}
+    <div class="faint xs" style="margin:22px 0 8px;font-weight:600;letter-spacing:.05em">TRANSCRIPT</div>
+    ${messages.map(m=>{const c=JSON.parse(m.content);if(m.role==="system")return"";return`<div class="m" style="margin:12px 0">${avatar(m.role==="user"?"human":m.role==="tool"?"orchestrator":"coder")}<div><div class="who">${m.role==="tool"?`tool · <span class="mono">${esc(c.name||"")}</span>`:m.role}</div>${c.content?`<div class="small muted" style="line-height:1.55">${m.role==="tool"?`<pre style="max-height:160px">${esc(String(c.content).slice(0,2000))}</pre>`:md(String(c.content).slice(0,3000))}</div>`:""}${(c.tool_calls||[]).map(t=>`<div class="toolrow"><span class="nm">${esc(t.name)}</span><span class="faint mono xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(JSON.stringify(t.args).slice(0,140))}</span></div>`).join("")}</div></div>`}).join("")}</div>`}
+
+/* ============================================================ jobs */
+const relTime=s=>{if(!s)return"—";const d=s-Date.now()/1000,a=Math.abs(d),u=a<60?"<1m":a<3600?`${Math.round(a/60)}m`:a<86400?`${Math.round(a/3600)}h`:`${Math.round(a/86400)}d`;return d>0?`in ${u}`:`${u} ago`};
+const KIND={agent:["Agent prompt","chat"],task:["Board card","board"],study:["Study loop","brain"],sync:["Connector sync","download"],evolve:["Self-improvement","sparkle"],reflect:["Reflect","sparkle"],index:["Re-index","search"]};
+let JOBS={jobs:[],templates:[]};
+async function loadJobs(){
+  actions(`<button class="btn primary" onclick="jobModal()">${ic("plus")}New job</button>`);
+  JOBS=await api("/api/jobs");const js=JOBS.jobs;
+  $("#crumb").textContent=js.length?`${js.filter(j=>j.status==="active").length} active · ${js.length} total`:"";
+  const tmpl=`<div class="faint xs" style="font-weight:600;letter-spacing:.06em;margin:0 0 10px">START FROM A TEMPLATE</div><div class="tmpl">${JOBS.templates.map((t,i)=>`<button class="card tcard" onclick="jobModal(null,${i})"><div class="row">${ic(KIND[t.kind][1],"color:var(--accent)")}<b>${esc(t.name)}</b></div><div class="muted small" style="margin:6px 0 10px">${esc(t.why)}</div><span class="badge">${esc(t.schedule)}</span></button>`).join("")}</div>`;
+  $("#v-jobs").innerHTML=`<div style="max-width:1180px">${js.length?`<div class="card" style="margin-bottom:22px"><table class="table jobs"><tr><th style="width:44px"></th><th>Job</th><th>Schedule</th><th>Next run</th><th>Recent runs</th><th class="r">Runs</th><th></th></tr>
+    ${js.map(j=>{const pend=j.status==="paused"&&j.created_by!=="human"&&!j.runs;return`<tr class="click" onclick="openJob(${j.id})"><td onclick="event.stopPropagation()"><label class="switch" title="${j.status==="active"?"Pause":"Enable"}"><input type="checkbox" ${j.status==="active"?"checked":""} onchange="toggleJob(${j.id},this.checked)"><span></span></label></td>
+      <td><div class="row"><b style="font-weight:500">${esc(j.name)}</b>${pend?'<span class="badge warn">Proposed by agent</span>':j.status==="paused"&&j.streak>=3?'<span class="badge bad">Auto-paused</span>':""}${j.running?'<span class="badge info"><span class="pulse" style="background:var(--info)"></span>Running</span>':""}</div><div class="faint xs row" style="gap:5px;margin-top:2px">${ic(KIND[j.kind][1],"width:12px;height:12px")}${KIND[j.kind][0]}${j.spec.role?` · ${j.spec.role}`:""}${j.created_by!=="human"?` · by ${esc(j.created_by)}`:""}</div></td>
+      <td><div class="small">${esc(j.describe)}</div><div class="faint xs mono">${esc(j.cron)}</div></td>
+      <td class="small ${j.status==="active"?"":"faint"}">${j.status==="active"?relTime(j.next_run):"Paused"}</td>
+      <td>${runStrip(j.recent)}</td><td class="r num small">${j.runs}${j.failures?` <span style="color:var(--bad)">· ${j.failures}✕</span>`:""}</td>
+      <td class="r" onclick="event.stopPropagation()"><button class="btn sm" ${j.running?"disabled":""} onclick="runJobNow(${j.id})">Run now</button></td></tr>`}).join("")}</table></div>${tmpl}`
+    :`<div class="card" style="padding:28px 28px 24px;margin-bottom:22px"><div class="row" style="gap:14px;align-items:flex-start"><div class="mark" style="width:40px;height:40px;border-radius:10px;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent);flex:none">${ic("clock","width:20px;height:20px")}</div><div><h2 style="margin:0 0 4px;font-size:17px">Put recurring work on autopilot</h2><p class="muted" style="margin:0 0 14px;max-width:620px">Jobs run an agent prompt, drop a card on the board, or run a learning loop on a schedule — “every weekday at 9am”, “every 30m”, or cron. Risky actions still pause for your approval, and a job that keeps failing pauses itself and tells you.</p><button class="btn primary" onclick="jobModal()">${ic("plus")}Create your first job</button></div></div></div>${tmpl}`}</div>`}
+function runStrip(rs){if(!rs?.length)return`<span class="faint xs">No runs yet</span>`;return`<div class="strip">${rs.slice().reverse().map(r=>`<i class="${r.status==="ok"?"ok":r.status==="running"?"run":"bad"}" data-t="${r.status} · ${new Date(r.started_at*1000).toLocaleString()}${r.ended_at?` · ${r.ended_at-r.started_at}s`:""}"></i>`).join("")}</div>`}
+async function toggleJob(id,on){try{await api(`/api/jobs/${id}`,{method:"PATCH",body:{status:on?"active":"paused"}});toast(on?"Job enabled":"Job paused","","ok");loadJobs()}catch(e){toast("Couldn't update job",e.message,"bad");loadJobs()}}
+async function runJobNow(id){await api(`/api/jobs/${id}/run`,{method:"POST"});toast("Job started","You'll be notified when it finishes","info");setTimeout(loadJobs,400)}
+let schedT;
+function jobModal(job=null,tIdx=null){const t=tIdx!=null?JOBS.templates[tIdx]:null,j=job||t||{name:"",kind:"agent",schedule:"every weekday at 9am",spec:{role:"default"}};const sp=j.spec||{};
+  modal(`<div class="mh"><h3>${job?"Edit job":"New recurring job"}</h3></div><div class="mb">
+  <div class="field"><label>Name</label><input class="input" id="jn" value="${esc(j.name)}" placeholder="Morning triage"/></div>
+  <div class="field"><label>What should run?</label><div class="seg" id="jk" ${job?'style="pointer-events:none;opacity:.7"':""}>${[["agent","Agent prompt"],["task","Board card"],["study","Study"],["evolve","Self-improve"],["sync","Sync"],["reflect","Reflect"],["index","Index"]].map(([k,l])=>`<button class="${k===j.kind?"on":""}" data-k="${k}">${l}</button>`).join("")}</div></div>
+  <div id="jfields"></div>
+  <div class="field"><label>When</label><input class="input" id="js" value="${esc(j.schedule)}" placeholder="every weekday at 9am"/>
+    <div class="chips" style="margin-top:2px">${["every 30m","every hour","every weekday at 9am","daily at 6pm","mondays at 10:00","fridays at 4pm"].map(s=>`<button class="btn sm ghost" style="height:22px;border:1px dashed var(--border-strong)" onclick="$('#js').value='${s}';prevSched()">${s}</button>`).join("")}</div>
+    <div id="jp" class="small" style="min-height:20px"></div></div>
+  </div><div class="mf"><span class="faint xs grow">Approval rules apply to every run.</span><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" id="jok">${job?"Save":"Create job"}</button></div>`);
+  const fields=()=>{const k=$("#jk .on").dataset.k;$("#jfields").innerHTML=k==="agent"?`<div class="field"><label>Prompt</label><textarea id="jpr" rows="5" placeholder="What should the agent do each time? Be specific about output — e.g. open board cards, post a summary.">${esc(sp.prompt||"")}</textarea></div><div class="field"><label>Role</label><select class="select" id="jr" style="width:200px">${["default","planner","coder","reviewer"].map(r=>`<option ${r===(sp.role||"default")?"selected":""}>${r}</option>`).join("")}</select></div>`
+    :k==="task"?`<div class="field"><label>Card title</label><input class="input" id="jt" value="${esc(sp.title||"")}" placeholder="Draft release notes"/><span class="hint">The date is appended, e.g. “Draft release notes · 2026-12-21”.</span></div><div class="field"><label>Description</label><textarea id="jb" rows="3">${esc(sp.body||"")}</textarea></div><label class="row small"><span class="switch"><input type="checkbox" id="jtodo" ${sp.todo?"checked":""}><span></span></span>Put straight into Todo so agents pick it up</label>`
+    :`<div class="faint small" style="margin:-4px 0 14px">${{study:"Walks a few folders and chat histories each run and writes what it learns to the brain.",evolve:"Reflects on sessions, mines repeated work into tools, decays stale memories, tunes its own loop.",sync:"Pulls Jira, email and meeting transcripts into the brain.",reflect:"Turns finished sessions into lessons and skills.",index:"Incrementally re-indexes the codebase."}[k]}</div>`};
+  fields();$("#jk").onclick=e=>{const b=e.target.closest("button");if(!b)return;$$("#jk button").forEach(x=>x.classList.toggle("on",x===b));fields()};
+  $("#js").oninput=()=>{clearTimeout(schedT);schedT=setTimeout(prevSched,250)};prevSched();
+  $("#jok").onclick=async()=>{const k=$("#jk .on").dataset.k;const spec=k==="agent"?{prompt:$("#jpr").value,role:$("#jr").value}:k==="task"?{title:$("#jt").value,body:$("#jb").value,todo:$("#jtodo").checked}:{};
+    try{if(job)await api(`/api/jobs/${job.id}`,{method:"PATCH",body:{name:$("#jn").value,schedule:$("#js").value,spec}});else await api("/api/jobs",{method:"POST",body:{name:$("#jn").value,kind:k,schedule:$("#js").value,spec}});closeOverlays();toast(job?"Job updated":"Job scheduled",$("#jn").value,"ok");if(view==="jobs")loadJobs();if(job)openJob(job.id)}catch(e){toast("Check the job",e.message,"bad")}}}
+async function prevSched(){const v=$("#js")?.value;if(!v)return;try{const p=await api("/api/jobs/preview",{method:"POST",body:{schedule:v}});$("#jp").innerHTML=`<span style="color:var(--ok)">${ic("check","width:13px;height:13px;vertical-align:-2px")} ${esc(p.describe)}</span> <span class="faint">· next ${p.next.map(t=>new Date(t*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})).join(", ")}</span> <code class="xs">${esc(p.cron)}</code>`}catch(e){$("#jp").innerHTML=`<span style="color:var(--bad)">${esc(e.message)}</span>`}}
+async function openJob(id){const j=await api(`/api/jobs/${id}`);
+  $("#drawer").innerHTML=`<div class="dh"><div class="row"><span class="badge ${j.status==="active"?"ok":""}">${j.status}</span><span class="faint xs">${KIND[j.kind][0]}</span><span class="grow"></span><button class="btn sm" onclick='jobModal(${JSON.stringify(j).replace(/'/g,"&#39;")})'>Edit</button><button class="btn sm primary" onclick="runJobNow(${j.id});setTimeout(()=>openJob(${j.id}),800)">Run now</button><button class="btn ghost icon sm" onclick="closeOverlays()">${ic("x")}</button></div><h2>${esc(j.name)}</h2></div>
+  <div class="db"><dl class="props"><dt>Schedule</dt><dd>${esc(j.schedule)} <span class="faint mono xs">${esc(j.cron)}</span></dd><dt>Next run</dt><dd>${j.status==="active"&&j.next_run?`${new Date(j.next_run*1000).toLocaleString()} <span class="faint">(${relTime(j.next_run)})</span>`:"Paused"}</dd>
+    <dt>Health</dt><dd>${j.runs} runs · ${j.failures} failed${j.streak?` · <span style="color:var(--bad)">${j.streak} failing in a row</span>`:""}</dd><dt>Created by</dt><dd>${esc(j.created_by)}</dd>
+    ${j.spec.prompt?`<dt>Prompt</dt><dd class="small muted" style="white-space:pre-wrap">${esc(j.spec.prompt)}</dd>`:""}${j.spec.title?`<dt>Card</dt><dd class="small">${esc(j.spec.title)}${j.spec.todo?' <span class="badge">→ todo</span>':""}</dd>`:""}</dl>
+    ${j.last_error?`<div class="approve" style="border-color:color-mix(in srgb,var(--bad) 40%,var(--border));background:color-mix(in srgb,var(--bad) 6%,var(--surface))"><b>Last error</b><pre style="margin-top:6px">${esc(j.last_error)}</pre></div>`:""}
+    <div class="faint xs" style="margin:18px 0 8px;font-weight:600;letter-spacing:.05em">RUN HISTORY</div>
+    ${j.runs.length?`<div class="card">${j.runs.map(r=>`<details class="run"><summary class="row"><span class="dot" style="color:${r.status==="ok"?"var(--ok)":r.status==="running"?"var(--info)":"var(--bad)"}"></span><span class="small">${new Date(r.started_at*1000).toLocaleString()}</span><span class="faint xs">${r.trigger}${r.ended_at?` · ${r.ended_at-r.started_at}s`:""}${r.tokens?` · ${fmt(r.tokens,"tokens")} tok`:""}</span><span class="grow"></span>${r.session_id?`<a href="#" class="small" onclick="closeOverlays();go('traces');setTimeout(()=>openSession(${r.session_id}),300);return false">Trace →</a>`:""}${r.task_id?`<a href="#" class="small" onclick="go('board');openTask(${r.task_id});return false">MY-${r.task_id} →</a>`:""}</summary><div style="padding:0 14px 12px">${r.output?`<div class="small muted" style="line-height:1.55">${md(String(r.output).slice(0,4000))}</div>`:'<span class="faint small">No output</span>'}</div></details>`).join("")}</div>`:`<div class="empty">${ic("clock")}<b>No runs yet</b><span>Use Run now to try it.</span></div>`}
+    <div class="row" style="margin-top:20px"><span class="grow"></span><button class="btn ghost danger" onclick="delJob(${j.id})">Delete job</button></div></div>`;openDrawer()}
+async function delJob(id){if(await confirmModal("Delete this job?","Its schedule and run history are removed. Board cards and memories it created stay.","Delete")){await api(`/api/jobs/${id}`,{method:"DELETE"});closeOverlays();loadJobs()}}
+
+/* ============================================================ learning */
+const AMST={create:["missing","warn"],update:["out of date","warn"],current:["current","ok"],edited:["facts edited by hand","warn"],unmanaged:["yours","" ],orphan:["folder is gone","warn"]};
+function agentsCard(s){
+  const main=s.files.find(f=>f.path==="AGENTS.md"),refs=s.files.filter(f=>f.path!=="AGENTS.md"),dirty=s.files.some(f=>["update","create"].includes(f.state)),edited=s.files.some(f=>f.state==="edited");
+  const row=(l,v)=>`<div class="row" style="justify-content:space-between;padding:5px 0;gap:12px"><span class="small mono" style="overflow-wrap:anywhere">${l}</span>${v}</div>`,bad=f=>`<span class="badge ${AMST[f.state][1]}">${AMST[f.state][0]}</span>`;
+  return`<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>AGENTS.md</h3><span class="faint small">the one instruction file every coding agent reads</span><span class="grow"></span>${!s.managed?`<button class="btn primary sm" onclick="agentsPreview()">${main?"Let Myelin maintain it":"Create"}</button>`:dirty||edited?`<button class="btn sm" onclick="agentsUpdate(${edited})">Update now</button>`:""}</div><div class="card-b">
+    ${main?row("AGENTS.md",bad(main)):`<div class="faint small">Commands, layout and team rules in one file, kept in step with the code. You see everything before it is written.</div>`}
+    ${refs.length?`<details><summary class="small muted" style="cursor:pointer;padding:5px 0">${refs.length} reference file${refs.length===1?"":"s"}</summary>${refs.map(f=>row(esc(f.path),bad(f))).join("")}</details>`:""}
+    ${s.stale.length?`<div style="margin-top:10px"><b class="small">No longer true</b>${s.stale.map(x=>`<div class="small muted" style="padding:3px 0;overflow-wrap:anywhere">${esc(x.path)} mentions <code>${esc(x.ref)}</code>: ${esc(x.why)}</div>`).join("")}</div>`:""}
+    ${s.proposals.length?`<div style="margin-top:10px"><b class="small">Learned, waiting for your OK</b>${s.proposals.map(p=>`<div class="row" style="gap:8px;padding:6px 0"><input id="amp${p.id}" class="input grow" aria-label="Proposed ${p.kind}" value="${esc(p.text)}"><span class="faint xs">${p.kind==="purpose"?esc(p.dir)+"/":esc(p.source)}</span><button class="btn sm primary" onclick="agentsDecide(${p.id},true)">Add</button><button class="btn sm" onclick="agentsDecide(${p.id},false)">Dismiss</button></div>`).join("")}</div>`:""}
+  </div></div>`}
+async function agentsDecide(id,accept){try{await api(`/api/agents-md/proposals/${id}`,{method:"POST",body:{accept,text:$("#amp"+id).value}});toast(accept?"Added to AGENTS.md":"Dismissed","","ok");loadLearning()}catch(e){toast("Not saved",e.message,"bad")}}
+async function agentsUpdate(edited){if(edited&&!confirm("Facts in Myelin's block were edited by hand. Updating replaces those edits. Your text outside the block stays. Continue?"))return;try{const r=await api("/api/agents-md/update",{method:"POST",body:{force:edited}});toast(`${r.written.length} file${r.written.length===1?"":"s"} updated`,r.skipped.map(s=>`${s.path}: ${s.why}`).join("; "),r.skipped.length?"warn":"ok");loadLearning()}catch(e){toast("Update failed",e.message,"bad")}}
+async function agentsPreview(references=true){
+  modal(`<div class="mh"><h3>AGENTS.md</h3></div><div class="mb"><p class="muted" style="margin:0">Reading the repository and describing its folders…</p></div>`);
+  try{const r=await api("/api/agents-md/preview",{method:"POST",body:{references}});
+    modal(`<div class="mh"><h3>Review before writing</h3></div><div class="mb"><p class="muted small" style="margin-top:0">Your own text stays as it is. ${esc(r.note||"")}</p><label class="row small" style="gap:8px;margin-bottom:10px"><input type="checkbox" ${references?"checked":""} onchange="agentsPreview(this.checked)">Reference files for larger folders (docs/agents/)</label><div style="max-height:50vh;overflow:auto">${r.files.map(f=>`<div class="small mono" style="margin:8px 0 4px"><b>${esc(f.path)}</b></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(f.diff)}</pre>`).join("")||"Nothing to write."}</div></div><div class="mf"><button class="btn" onclick="closeOverlays()">Cancel</button>${r.files.length?`<button class="btn primary" onclick="agentsApply()">Write ${r.files.length} file${r.files.length===1?"":"s"}</button>`:""}</div>`)
+  }catch(e){closeOverlays();toast("Preview failed",e.message,"bad")}}
+async function agentsApply(){try{const r=await api("/api/agents-md/apply",{method:"POST",body:{}});closeOverlays();toast(`${r.written.length} file${r.written.length===1?"":"s"} written`,r.skipped.map(s=>`${s.path}: ${s.why}`).join("; "),r.skipped.length?"warn":"ok");loadLearning()}catch(e){toast("Not written",e.message,"bad")}}
+on("agentsmd.updated",d=>{if(d.actor!=="human")toast("AGENTS.md kept current",d.files.join(", "),"ok");if(view==="learning")soon(loadLearning)});
+on("agentsmd.proposed",d=>toast("New rule proposed for AGENTS.md",d.text,"info",()=>go("learning")));
+async function loadLearning(){
+  actions(`<button class="btn" onclick="runOp('/api/reflect','Reflect')">Reflect</button><button class="btn" onclick="runOp('/api/study','Study tick').then(loadLearning)">${ic("brain")}Study now</button><button class="btn primary" onclick="runOp('/api/evolve','Self-improvement').then(loadLearning)">${ic("sparkle")}Improve now</button>`);
+  const [r,AM]=await Promise.all([api("/api/learning"),api("/api/agents-md").catch(()=>null)]);const T=r.totals,tr=r.trend;
+  const delta=(a,b,inv,f)=>{if(a==null||b==null)return"";const d=b-a,good=inv?d<0:d>0;if(Math.abs(d)<1e-9)return`<span class="faint xs">no change</span>`;return`<span class="xs" style="color:${good?"var(--ok)":"var(--bad)"}">${d>0?"▲":"▼"} ${f(Math.abs(d))}</span>`};
+  const days={};for(const x of r.perDay){days[x.day]=(days[x.day]||0)+x.n}
+  const dayRows=Object.entries(days).map(([label,value])=>({label:label.slice(5),value}));
+  const srcRows=Object.entries(r.bySource).sort((a,b)=>b[1]-a[1]).map(([label,value])=>({label,value}));
+  const cov=r.study.dirs?Math.min(100,Math.round(100*r.study.studied/r.study.dirs)):0;
+  $("#v-learning").innerHTML=`<div style="max-width:1240px">
+  <div class="kpis">${[["Memories",T.memories,"brain"],["Knowledge links",T.links,"git"],["Recalls served",T.recallsServed,"search"],["Skills written",T.skills,"sparkle"],["Tools built",T.tools,"hammer"],["Files it learned to reach for",T.affinity,"activity"]].map(([l,v,i])=>`<div class="card kpi"><div class="l">${ic(i,"width:13px;height:13px")}${l}</div><div class="v num">${fmt(v)}</div></div>`).join("")}</div>
+  ${AM?agentsCard(AM):""}
+  <div class="lgrid">
+   <div class="card"><div class="card-h"><h3>Is it getting better?</h3><span class="faint small">earlier vs. recent sessions</span></div><div class="card-b">${tr?`<div class="row wrap" style="gap:34px">${[["Success rate",tr.before.okRate*100,tr.after.okRate*100,false,v=>fmt(v,"percent")],["Avg tool steps",tr.before.avgSteps,tr.after.avgSteps,true,v=>v.toFixed(1)],["Tool error rate",tr.before.errRate*100,tr.after.errRate*100,true,v=>fmt(v,"percent")]].map(([l,a,b,inv,f])=>`<div><div class="faint xs">${l}</div><div class="row" style="gap:8px;align-items:baseline"><span style="font-size:20px;font-weight:600" class="num">${f(b)}</span>${delta(a,b,inv,f)}</div><div class="faint xs">was ${f(a)}</div></div>`).join("")}</div>`:`<div class="faint small">Needs at least 6 agent sessions to compare.</div>`}
+     ${r.evals.length?`<div class="faint xs" style="margin:18px 0 4px;font-weight:600;letter-spacing:.05em">EVAL SCORE (RUBRIC)</div>${chartSVG(r.evals.map(e=>({label:e.at.slice(5,16).replace("T"," "),value:e.score})).reverse(),{type:"line"})}`:`<div class="faint small" style="margin-top:14px">Run <code>myelin eval</code> to track rubric scores over time.</div>`}</div></div>
+   <div class="card"><div class="card-h"><h3>Where knowledge comes from</h3></div><div class="card-b">${chartSVG(srcRows,{type:"donut"})}</div></div>
+   <div class="card"><div class="card-h"><h3>Learned per day</h3><span class="faint small">last 30 days</span></div><div class="card-b">${chartSVG(dayRows,{type:"bar"})}</div></div>
+   <div class="card"><div class="card-h"><h3>Study progress</h3><span class="grow"></span><a href="#settings" class="small" onclick="SECT='learning'">Configure</a></div><div class="card-b">
+     <div class="row" style="justify-content:space-between"><span class="small">Folders understood</span><b class="num small">${r.study.studied} / ${r.study.dirs}</b></div><div class="progress" style="margin:6px 0 16px"><i style="width:${cov}%"></i></div>
+     <div class="row" style="justify-content:space-between"><span class="small">Chat histories studied</span><b class="num small">${r.study.histories}</b></div>
+     <div class="faint xs" style="margin-top:6px">${r.study.externalHistories?"Including your Claude Code / Codex histories for this repo.":`Only Myelin's own sessions. <a href="#settings" onclick="SECT='learning'">Also learn from Claude Code / Codex chats →</a>`}</div>
+     <div class="row" style="justify-content:space-between;margin-top:16px"><span class="small">Last self-improvement run</span><span class="small faint">${r.lastEvolve?ago(r.lastEvolve/1000):"never"}</span></div></div></div>
+   <div class="card span2"><div class="card-h"><h3>Recently learned</h3><span class="grow"></span><a href="#brain" class="small">Open brain →</a></div>${r.recent.length?`<div class="feed">${r.recent.map(m=>`<div class="fi" onclick="go('brain');setTimeout(()=>openNote(${m.id}),300)"><span class="dot" style="color:var(--${m.kind});margin-top:7px"></span><div class="grow" style="min-width:0"><div class="small">${m.title?`<b style="font-weight:500">${esc(m.title)}</b> — `:""}<span class="muted">${esc(m.text.slice(0,180))}</span></div><div class="faint xs">${m.kind} · ${esc(m.source)} · ${ago(m.created_at)}${m.hits?` · recalled ${m.hits}×`:""}</div></div></div>`).join("")}</div>`:`<div class="empty">${ic("brain")}<b>Nothing learned yet</b><span>Click <b>Study now</b>, chat with an agent, or schedule a study job.</span></div>`}</div>
+   <div class="card"><div class="card-h"><h3>How it tuned itself</h3></div><div class="card-b">${Object.keys(r.tuning).length?`<div class="row wrap" style="gap:8px;margin-bottom:12px">${Object.entries(r.tuning).map(([k,v])=>`<span class="badge accent">${esc(k)} = ${esc(v)}</span>`).join("")}</div>`:""}${r.tuningLog.length?r.tuningLog.map(l=>`<div class="small" style="padding:6px 0;border-bottom:1px solid var(--border)">${esc(typeof l==="string"?l:l.change||l.note||JSON.stringify(l))}</div>`).join(""):`<div class="faint small">No adjustments yet. After enough sessions Myelin tunes its step budget and retrieval depth from its own traces — within safe bounds.</div>`}</div></div>
+   <div class="card"><div class="card-h"><h3>Most useful memories</h3></div>${r.mostUsed.length?`<div class="feed">${r.mostUsed.map(m=>`<div class="fi" onclick="go('brain');setTimeout(()=>openNote(${m.id}),300)"><span class="dot" style="color:var(--${m.kind});margin-top:7px"></span><div class="grow small" style="min-width:0">${m.title?`<b style="font-weight:500">${esc(m.title)}</b> — `:""}<span class="muted">${esc(m.text.slice(0,120))}</span></div><span class="badge">${m.hits}×</span></div>`).join("")}</div>`:`<div class="card-b faint small">Memories rise here when agents actually recall them.</div>`}</div>
+  </div></div>`}
+
+/* ============================================================ commands */
+async function loadCommands(){const cmds=await api("/api/commands");const groups=[...new Set(cmds.map(c=>c.group))];
+  $("#v-commands").innerHTML=`<div style="max-width:980px"><p class="muted" style="margin:0 0 16px">Everything Myelin can do from the terminal. Press <span class="kbd">⌘</span><span class="kbd">K</span> anywhere to run dashboard actions or copy a command.</p>
+  ${groups.map(g=>`<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>${esc(g)}</h3></div>${cmds.filter(c=>c.group===g).map(c=>`<div class="cmd"><div><div class="c">${esc(c.cmd)}</div><div class="muted small" style="margin-top:2px">${esc(c.desc)}</div>${c.example?`<div class="x" style="margin-top:4px">$ ${esc(c.example)}</div>`:""}</div><button class="btn ghost icon sm" title="Copy" onclick="copy(${esc(JSON.stringify(c.example||c.cmd))})">${ic("copy")}</button></div>`).join("")}</div>`).join("")}</div>`}
+
+/* ============================================================ settings */
+let CFG=null,DRAFT=null,SECT="models";
+const SECTIONS=[["models","Models & roles"],["providers","Providers"],["safety","Safety & approvals"],["notifications","Notifications"],["connectors","Connectors"],["mcp","MCP servers"],["learning","Learning"],["agents","Agents & workers"],["share","Share & history"],["json","Raw JSON"]];
+let SCOPE="workspace";const BASE=()=>SCOPE==="global"?CFG.scopes.global:CFG.config;
+function setScope(x){if(JSON.stringify(DRAFT)!==JSON.stringify(BASE())&&!confirm("Discard unsaved changes?"))return;SCOPE=x;DRAFT=structuredClone(BASE());renderSettings()}
+async function setTrust(t){await api("/api/config/trust",{method:"POST",body:{trusted:t}});toast(t?"Workspace trusted":"Workspace untrusted",t?"Its config now applies in full":"Risky workspace settings are ignored","ok");loadSettings()}
+function scopeBar(){const L=CFG.layers||{};const ws=SCOPE==="workspace";
+  return `<div class="card" style="margin-bottom:16px;padding:12px 14px"><div class="row" style="gap:8px;align-items:center"><div class="seg"><button class="btn ${ws?"primary":"ghost"}" onclick="setScope('workspace')">This workspace</button><button class="btn ${ws?"ghost":"primary"}" onclick="setScope('global')">Global · all workspaces</button></div><span class="grow"></span>${ws?`<span class="badge ${L.trusted?"ok":"warn"}">${L.trusted?"Trusted":"Untrusted"}</span><button class="btn ghost" onclick="setTrust(${!L.trusted})">${L.trusted?"Untrust":"Trust this workspace"}</button>`:""}</div>
+  <div class="faint xs" style="margin-top:8px">${ws?`Overrides global settings for this repo only. Saved to ${esc(L.workspaceFile||"")} (${(L.workspaceKeys||[]).length} overrides).`:`Applies to every repo unless a workspace overrides it. Saved to ${esc(L.globalFile||"")}.`}</div>
+  ${ws&&(L.ignored||[]).length?`<div class="xs" style="margin-top:8px;color:var(--warn)">Ignored until you trust this workspace: ${L.ignored.map(esc).join(", ")}</div>`:""}</div>`}
+async function loadSettings(){CFG=await api("/api/config");DRAFT=structuredClone(BASE());actions(`<button class="btn" onclick="location.href='/api/config/export'">${ic("download")}Export</button><button class="btn" onclick="importCfg()">${ic("upload")}Import</button>`);renderSettings()}
+function setPath(path,val){const ks=path.split(".");let o=DRAFT;for(const k of ks.slice(0,-1))o=o[k]??(o[k]={});if(val===undefined)delete o[ks.at(-1)];else o[ks.at(-1)]=val;updateSavebar()}
+const get=(path)=>path.split(".").reduce((o,k)=>o?.[k],DRAFT);
+async function loadMcp(){const box=$("#mcpbox");if(!box)return;const d=await api("/api/mcp");
+  const st=r=>!r.enabled?'<span class="badge">disabled</span>':r.status?.ok?`<span class="badge ok">${r.tools.length} tools</span>`:r.status?.authRequired?'<span class="badge warn">sign-in needed</span>':r.status?`<span class="badge bad" title="${esc(r.status.error||"")}">error</span>`:'<span class="badge">not connected</span>';
+  box.innerHTML=`<div class="row" style="margin-bottom:12px;gap:8px"><button class="btn primary" onclick="mcpImport()">${ic("download")}Import from other tools</button><button class="btn" onclick="runOp('/api/mcp/refresh-all','Refresh')" hidden></button><span class="faint xs">Claude Code · Claude Desktop · Cursor · VS Code · Windsurf · Gemini CLI · Codex</span></div>
+  ${d.servers.length?`<div class="card"><table class="table"><thead><tr><th>Server</th><th>Transport</th><th>Auth</th><th>Status</th><th></th></tr></thead><tbody>${d.servers.map(r=>`<tr><td><div style="font-weight:500">${esc(r.name)}</div><div class="faint xs mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.target||"")}</div></td><td>${r.transport}</td><td>${esc(r.auth)}${r.signedIn?' <span class="faint xs">signed in</span>':""}</td><td>${st(r)}</td><td style="text-align:right;white-space:nowrap"><button class="btn sm" onclick="mcpTest('${r.name}')">Test</button>${r.transport!=="stdio"&&(r.auth==="oauth"||r.auth==="none")?` <button class="btn sm" onclick="mcpLogin('${r.name}')">Sign in</button>`:""} <button class="btn sm ghost" onclick="mcpDel('${r.name}')">Remove</button></td></tr>${r.tools.length?`<tr><td colspan="5" class="faint xs" style="padding-top:0">${r.tools.slice(0,12).map(t=>esc(t.name)).join(" · ")}${r.tools.length>12?" …":""}</td></tr>`:""}`).join("")}</tbody></table></div>`:`<div class="card"><div class="card-b faint">No MCP servers yet. Import them from your other tools, or run <span class="mono">myelin mcp add &lt;name&gt; --url …</span></div></div>`}`}
+async function mcpTest(n){const r=await api(`/api/mcp/${n}/test`,{method:"POST"});toast(r.ok?`${n} connected`:`${n}: ${r.authRequired?"sign-in needed":"failed"}`,r.ok?`${r.tools} tools`:r.error||"",r.ok?"ok":"bad");loadMcp()}
+async function mcpLogin(n){const w=window.open("about:blank","_blank");try{const r=await api(`/api/mcp/${n}/login`,{method:"POST"});if(w)w.location=r.authUrl;else window.open(r.authUrl,"_blank");toast("Finish signing in in the new tab","Myelin connects as soon as you approve","info");setTimeout(loadMcp,8000)}catch(e){w?.close();toast("Couldn't start sign-in",e.message,"bad")}}
+async function mcpDel(n){if(!confirm(`Remove ${n} and its stored credentials?`))return;await api(`/api/mcp/${n}`,{method:"DELETE"});loadMcp()}
+async function mcpImport(){const p=await api("/api/mcp/import-preview");const fresh=p.filter(x=>x.conflict!=="same");
+  modal(`<div class="mh"><h3>Import MCP servers</h3></div><div class="mb" style="max-height:60vh;overflow:auto">${fresh.length?fresh.map(x=>`<label class="row" style="align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)"><input type="checkbox" class="mi" value="${esc(x.name)}" ${x.enabled?"checked":""}><div class="grow"><div><b>${esc(x.name)}</b> <span class="faint xs">${esc(x.source)} · ${x.transport} · auth ${esc(x.auth)}</span>${x.conflict==="renamed"?' <span class="badge warn">renamed</span>':""}</div><div class="faint xs mono">${esc(String(x.target||"").slice(0,100))}</div>${x.secretsMoved.length?`<div class="xs" style="margin-top:4px">Credentials moved to your secret store: <span class="mono">${x.secretsMoved.map(esc).join(", ")}</span></div>`:""}${x.notes.map(n=>`<div class="faint xs">• ${esc(n)}</div>`).join("")}</div></label>`).join(""):'<div class="faint">Nothing new to import.</div>'}
+  <div class="xs" style="margin-top:12px;color:var(--warn)">Imported servers become tools agents can call (each call still asks for approval). Only import servers you trust.</div></div>
+  <div class="mf"><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" ${fresh.length?"":"disabled"} onclick="mcpDoImport()">Import selected</button></div>`)}
+async function mcpDoImport(){const names=$$(".mi").filter(x=>x.checked).map(x=>x.value);if(!names.length)return;const r=await api("/api/mcp/import",{method:"POST",body:{names,confirm:true}});closeOverlays();const ok=r.results.filter(x=>x.ok).length;toast(`Imported ${r.imported.length} server${r.imported.length===1?"":"s"}`,`${ok} connected${r.results.some(x=>x.authRequired)?" · some need sign-in":""}`,"ok");loadMcp()}
+function updateSavebar(){const d=JSON.stringify(DRAFT)!==JSON.stringify(BASE());$("#savebar")?.classList.toggle("on",d)}
+function renderSettings(){$("#v-settings").innerHTML=`<div class="settings"><nav class="snav">${SECTIONS.map(([k,l])=>`<a href="#settings" class="${k===SECT?"on":""}" onclick="SECT='${k}';renderSettings();return false">${l}</a>`).join("")}<div class="faint xs" style="margin-top:16px;padding:0 10px;word-break:break-all">${esc(CFG.file)}</div></nav><div>${scopeBar()}${SEC[SECT]()}<div class="savebar" id="savebar"><span class="dot" style="color:var(--warn)"></span><span class="grow">Unsaved changes</span><button class="btn ghost" onclick="DRAFT=structuredClone(BASE());renderSettings()">Discard</button><button class="btn" onclick="reviewChanges()">Review</button><button class="btn primary" onclick="saveCfg()">Save</button></div></div></div>`;updateSavebar();bindSettings();if(SECT==="mcp")loadMcp()}
+function bindSettings(){$$("#v-settings [data-p]").forEach(el=>{const p=el.dataset.p,t=el.dataset.t;el.addEventListener(el.type==="checkbox"?"change":"input",()=>{let v=el.type==="checkbox"?el.checked:el.value;if(t==="num")v=+v;if(t==="lines")v=el.value.split("\n").map(s=>s.trim()).filter(Boolean);if(t==="opt"&&!v)v=undefined;setPath(p,v)})})}
+const inp=(p,o={})=>`<input class="input ${o.mono?"mono":""}" data-p="${p}" ${o.num?'data-t="num" type="number"':""} ${o.opt?'data-t="opt"':""} value="${esc(get(p)??"")}" placeholder="${esc(o.ph||"")}"/>`;
+const tog=(p,label,hint)=>`<label class="row" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)"><div><div style="font-weight:500">${label}</div>${hint?`<div class="faint small">${hint}</div>`:""}</div><span class="switch"><input type="checkbox" data-p="${p}" ${get(p)?"checked":""}><span></span></span></label>`;
+const lines=(p,ph)=>`<textarea class="mono" data-p="${p}" data-t="lines" rows="${Math.min(14,Math.max(3,(get(p)||[]).length+1))}" placeholder="${esc(ph||"")}">${esc((get(p)||[]).join("\n"))}</textarea>`;
+const head=(t,d)=>`<h2 class="sec-h">${t}</h2><p class="sec-d">${d}</p>`;
+const SEC={
+  mcp:()=>`${head("MCP servers","Tools from external MCP servers become agent tools named mcp__server__tool. Every call goes through approvals (rule mcp__*). Credentials live in your per-user secret store, never in config files.")}<div id="mcpbox"><div class="faint">Loading…</div></div>`,
+  models:()=>`${head("Models & roles","Each agent role can use a different model and provider. Mixing vendors for coder and reviewer reduces shared blind spots.")}
+    <div class="card"><div class="card-b"><div class="roles">${["default","planner","coder","reviewer","reflector","embedder"].map(r=>`<div><div style="font-weight:500">${r}</div><div class="faint xs">${{default:"chat & fallback",planner:"plans, splits work",coder:"edits code",reviewer:"approves or requests changes",reflector:"cheap: learning, summaries",embedder:"optional semantic vectors"}[r]}</div></div>${inp("models."+r,{mono:1,opt:1,ph:"provider/model"})}<button class="btn sm" onclick="testModel('${r}')">Test</button>`).join("")}</div>
+    <div class="faint small" style="margin-top:14px">Format <code>provider/model</code>, e.g. <code>anthropic/claude-sonnet-5-5</code>, <code>ollama/qwen3:8b</code>, <code>omniroute/auto</code>. <a href="#" onclick="SECT='providers';renderSettings();return false">Browse providers →</a></div></div></div>`,
+  providers:()=>`${head("Providers","Presets work out of the box when their key env var is set or the local server is running. Keys are never stored — only env var names or token commands.")}
+    <div class="card">${Object.entries(CFG.providers).map(([k,p])=>{const ready=p.apiKeyEnv?CFG.envPresent[p.apiKeyEnv]:!p.apiKeyCommand;return`<div class="cmd" style="grid-template-columns:1fr auto auto"><div><div class="row"><b style="font-weight:500">${esc(k)}</b>${p.custom?'<span class="badge accent">custom</span>':""}<span class="faint small">${esc(p.label||"")}</span></div><div class="x">${esc(p.kind)} · ${esc(p.baseUrl)}${p.apiKeyEnv?` · $${esc(p.apiKeyEnv)}`:""}${p.apiKeyCommand?` · ${esc(p.apiKeyCommand)}`:""}</div></div>
+      <span class="badge ${p.apiKeyEnv?(ready?"ok":""):"info"}">${p.apiKeyEnv?(ready?"key set":"key not set"):p.apiKeyCommand?"token cmd":"local"}</span><button class="btn sm" onclick="browseModels('${k}')">Models</button></div>`}).join("")}</div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h3>Add a custom endpoint</h3></div><div class="card-b"><div class="grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div class="field"><label>Name</label><input class="input" id="cpn" placeholder="my-gateway"/></div><div class="field"><label>Kind</label><select class="select" id="cpk"><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic-compatible</option><option value="vertex-anthropic">Vertex Claude</option></select></div>
+      <div class="field"><label>Base URL</label><input class="input mono" id="cpu" placeholder="https://gateway.example.com/v1"/></div><div class="field"><label>Key env var name</label><input class="input mono" id="cpe" placeholder="GATEWAY_API_KEY"/></div></div><button class="btn" onclick="addProvider()">${ic("plus")}Add provider</button></div></div>`,
+  safety:()=>`${head("Safety & approvals","Rules use <code>tool:pattern</code> globs, e.g. <code>bash:*git push*</code>, <code>edit_file:src/**</code>. Order: deny → read-only limit → ask → allow → mode. Built-in protections for Myelin's own state can't be removed.")}
+    <div class="card"><div class="card-b"><div class="field"><label>Approval mode</label><div class="seg" id="apm">${[["auto","Auto — ask rules pause"],["ask","Ask on every write"],["readonly","Read-only"]].map(([k,l])=>`<button class="${get("approval")===k?"on":""}" data-k="${k}">${l}</button>`).join("")}</div></div>
+      <div class="grid" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px"><div class="field"><label>Ask (pause for a human)</label>${lines("permissions.ask")}</div><div class="field"><label>Allow (never ask)</label>${lines("permissions.allow")}</div><div class="field"><label>Deny</label>${lines("permissions.deny")}</div></div>
+      <div class="field" style="max-width:240px"><label>Approval timeout (minutes)</label>${inp("permissions.timeoutMin",{num:1})}<span class="hint">Unanswered requests are denied.</span></div>
+      ${tog("forge.sandbox","OS sandbox for forged tools","macOS sandbox-exec / Linux bubblewrap. Strongly recommended.")}${tog("forge.autoApproveReadonly","Auto-approve read-only forged tools","Only when sandboxed tests pass.")}${tog("forge.autoApproveSkills","Auto-activate agent-written skills","Skills are checked for injection and bypass phrases.")}
+      ${tog("ui.allowHtmlPanels","Allow HTML dashboard panels","Rendered in a locked iframe after you approve each one.")}${tog("ui.proactive","Proactive dashboard suggestions","Myelin proposes panels; you keep or dismiss them.")}${tog("computer.enabled","Computer control","Screenshots, clicks and typing. Every action asks by default.")}
+      <div class="field" style="margin-top:12px"><label>Computer control — allowed apps</label>${lines("computer.allowApps","Leave empty to allow any app")}</div></div></div>`,
+  notifications:()=>`${head("Notifications","Where Myelin reaches you when an approval is needed, a task is ready for review or something fails.")}
+    <div class="card"><div class="card-b">${tog("notifications.desktop","Desktop notifications","Native notifications on this machine.")}
+      <div class="field" style="margin-top:14px"><label>ntfy topic (phone push)</label>${inp("notifications.ntfy.topic",{opt:1,ph:"my-team-myelin-8f3k"})}<span class="hint">Install the ntfy app and subscribe to the same topic. Use an unguessable name.</span></div>
+      <div class="field"><label>Webhooks (Slack, Discord, Teams)</label><textarea class="mono" id="wh" rows="3" placeholder="\${SLACK_WEBHOOK_URL} slack">${esc((get("notifications.webhooks")||[]).map(w=>`${w.url} ${w.format||"slack"}`).join("\n"))}</textarea><span class="hint">One per line: <code>URL-or-\${ENV_VAR} slack|discord|teams|generic</code>. Prefer env vars so URLs aren't shared.</span></div>
+      <button class="btn" onclick="testNotify()">Send test notification</button><button class="btn ghost" onclick="enableNotifs()">Enable browser notifications</button></div></div>`,
+  connectors:()=>`${head("Connectors","Team knowledge flows into the brain and stays searchable for every agent. Content is treated as data, never instructions.")}
+    <div class="card" style="margin-bottom:12px"><div class="card-h"><h3>Jira</h3><span class="grow"></span>${get("connectors.jira")?'<span class="badge ok">configured</span>':'<span class="badge">off</span>'}</div><div class="card-b"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div class="field"><label>Base URL</label>${inp("connectors.jira.baseUrl",{ph:"https://acme.atlassian.net"})}</div><div class="field"><label>JQL</label>${inp("connectors.jira.jql",{ph:"project = APP AND updated >= -30d"})}</div><div class="field"><label>Email env var</label>${inp("connectors.jira.emailEnv",{mono:1,ph:"JIRA_EMAIL"})}</div><div class="field"><label>API token env var</label>${inp("connectors.jira.tokenEnv",{mono:1,ph:"JIRA_TOKEN"})}</div></div>${tog("connectors.jira.importTasks","Import issues as board cards","Imported cards start in Backlog; nothing runs without you.")}</div></div>
+    <div class="card" style="margin-bottom:12px"><div class="card-h"><h3>Email</h3></div><div class="card-b"><div class="field"><label>Folder of .eml / .mbox files</label>${inp("connectors.email.dir",{opt:1,ph:"~/Mail/export or ./knowledge/email"})}</div></div></div>
+    <div class="card" style="margin-bottom:12px"><div class="card-h"><h3>Meeting transcripts</h3></div><div class="card-b"><div class="field"><label>Folder of .vtt / .srt / .txt / .md</label>${inp("connectors.meetings.dir",{opt:1,ph:"./knowledge/meetings"})}</div>${tog("connectors.meetings.extractActions","Extract decisions and action items","Decisions become memories; action items become backlog cards.")}</div></div>
+    <div class="field" style="max-width:240px"><label>Sync every (minutes)</label>${inp("connectors.syncEveryMin",{num:1})}</div><button class="btn" onclick="runOp('/api/sync','Connector sync')">Sync now</button>`,
+  learning:()=>`${head("Learning","How Myelin studies the codebase and its own history in the background.")}
+    <div class="card"><div class="card-b">${tog("study.enabled","Study loop","Walks folders and chat histories a little at a time and resumes where it stopped.")}${tog("study.externalHistories","Study Claude Code / Codex chat histories for this repo","Reads local transcripts to learn from past mistakes. Stays on this machine and your configured model.")}
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px"><div class="field"><label>Every (min)</label>${inp("study.everyMin",{num:1})}</div><div class="field"><label>Folders per tick</label>${inp("study.foldersPerTick",{num:1})}</div><div class="field"><label>Histories per tick</label>${inp("study.historiesPerTick",{num:1})}</div></div>
+      <div class="field" style="margin-top:14px;max-width:420px"><label>Keep AGENTS.md current</label><select class="select" data-p="agentsMd.mode">${[["auto","Update facts automatically"],["review","Only show what is out of date"],["off","Off"]].map(([v,l])=>`<option value="${v}" ${get("agentsMd.mode")===v?"selected":""}>${l}</option>`).join("")}</select></div>${tog("agentsMd.references","Reference files for larger folders","Linked from AGENTS.md and read only when needed. Used when Myelin creates the file.")}
+      <div class="field"><label>Extra history folders</label>${lines("study.historyDirs","./exports/chats")}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"><div class="field"><label>Memories per turn</label>${inp("agent.recallK",{num:1})}</div><div class="field"><label>Search hits per turn</label>${inp("agent.searchK",{num:1})}</div><div class="field"><label>Disable tools below success</label>${inp("forge.disableBelowSuccess",{num:1})}</div></div></div></div>`,
+  agents:()=>`${head("Agents & workers","Background agents pick up Todo cards. Each task gets its own git worktree.")}
+    <div class="card"><div class="card-b"><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"><div class="field"><label>Parallel workers</label>${inp("workers.concurrency",{num:1})}</div><div class="field"><label>Max review rounds</label>${inp("workers.maxReviewRounds",{num:1})}</div><div class="field"><label>Max steps per run</label>${inp("agent.maxSteps",{num:1})}</div><div class="field"><label>Parallel helpers per chat</label>${inp("agent.parallel",{num:1})}</div></div>
+      ${tog("workers.useWorktrees","Isolate each task in a git worktree","Your checkout is never touched until you merge.")}${tog("workers.humanReview","Human review before done","Agent-approved work waits in “In review” for you to merge.")}</div></div>`,
+  share:()=>`${head("Share & history","Configs contain no secrets — only env var names — so they're safe to commit or send to a teammate. Imports are previewed and security downgrades need confirmation.")}
+    <div class="row" style="margin-bottom:16px"><button class="btn primary" onclick="location.href='/api/config/export'">${ic("download")}Download config</button><button class="btn" onclick="copy(JSON.stringify({$schema:'myelin.config/v1',config:CFG.config},null,2))">${ic("copy")}Copy JSON</button><button class="btn" onclick="importCfg()">${ic("upload")}Import…</button></div>
+    <div class="card"><div class="card-h"><h3>Change history</h3></div>${CFG.history.length?CFG.history.map(h=>`<div class="cmd" style="grid-template-columns:1fr auto"><div><div class="row"><b style="font-weight:500">${h.changes.length} change${h.changes.length===1?"":"s"}</b><span class="faint small">by ${esc(h.actor)}</span>${h.downgrades.length?'<span class="badge warn">security</span>':""}</div><div class="x">${h.changes.slice(0,6).map(c=>esc(c.path)).join(" · ")}${h.changes.length>6?" …":""}</div></div><span class="faint xs">${ago(h.at/1000)}</span></div>`).join(""):`<div class="empty">No changes yet</div>`}</div>`,
+  json:()=>`${head("Raw JSON",`Full configuration. Validated on save. File: <code>${esc(CFG.file)}</code>`)}<textarea id="rawj" class="mono" rows="34" style="width:100%">${esc(JSON.stringify(DRAFT,null,2))}</textarea>`,
+};
+document.addEventListener("click",e=>{const b=e.target.closest("#apm button");if(b){setPath("approval",b.dataset.k);$$("#apm button").forEach(x=>x.classList.toggle("on",x===b))}});
+document.addEventListener("input",e=>{if(e.target.id==="rawj"){try{DRAFT=JSON.parse(e.target.value);e.target.style.borderColor="";updateSavebar()}catch{e.target.style.borderColor="var(--bad)"}}
+  if(e.target.id==="wh"){setPath("notifications.webhooks",e.target.value.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{const [url,format]=l.split(/\s+/);return{url,format:format||"slack"}}))}});
+async function reviewChanges(){const p=await api("/api/config/import-preview",{method:"POST",body:{config:DRAFT,scope:SCOPE}});diffModal(p,false)}
+function diffModal(p,isImport){modal(`<div class="mh"><h3>${isImport?"Import configuration":"Review changes"}</h3></div><div class="mb" style="max-height:60vh;overflow:auto">
+  ${p.errors?.length?`<div class="badge bad" style="height:auto;padding:6px 10px;border-radius:8px;margin-bottom:10px">${p.errors.map(esc).join("<br/>")}</div>`:""}
+  ${p.downgrades?.length?`<div class="approve" style="margin-top:0"><b>These changes reduce safety</b>${p.downgrades.map(d=>`<div class="small" style="margin-top:4px">• ${esc(d)}</div>`).join("")}<div class="field" style="margin:10px 0 0"><label>Type <code>confirm</code> to apply them</label><input class="input" id="cf"/></div></div>`:""}
+  <table class="table">${(p.changes||[]).map(c=>`<tr><td class="mono small">${esc(c.path)}</td><td class="mono xs" style="color:var(--bad)">${esc(JSON.stringify(c.from)??"—").slice(0,80)}</td><td class="mono xs" style="color:var(--ok)">${esc(JSON.stringify(c.to)??"—").slice(0,80)}</td></tr>`).join("")||'<tr><td class="faint">No changes</td></tr>'}</table></div>
+  <div class="mf"><button class="btn ghost" onclick="closeOverlays()">Cancel</button>${p.errors?.length||!p.changes?.length?"":`<button class="btn primary" id="apply">Apply ${p.changes.length} change${p.changes.length===1?"":"s"}</button>`}</div>`);
+  $("#apply")?.addEventListener("click",async()=>{if(p.downgrades?.length&&$("#cf").value!=="confirm")return toast("Type confirm to apply security changes","","warn");if(isImport)DRAFT=p.config;await saveCfg(!!p.downgrades?.length,true)})}
+async function saveCfg(confirmDowngrade=false,fromModal=false){try{const r=await api("/api/config",{method:"PUT",body:{config:DRAFT,confirmDowngrade,scope:SCOPE}});closeOverlays();toast(`${SCOPE==="global"?"Global":"Workspace"} settings saved`,`${r.changes.length} change${r.changes.length===1?"":"s"} applied live`+((r.ignored||[]).length&&SCOPE==="workspace"?` · ${r.ignored.length} ignored (untrusted)`:""),"ok");loadSettings()}
+  catch(e){if(e.status===409&&!fromModal){const p=await api("/api/config/import-preview",{method:"POST",body:{config:DRAFT,scope:SCOPE}});diffModal(p,false)}else toast("Couldn't save",e.message,"bad")}}
+function importCfg(){modal(`<div class="mh"><h3>Import configuration</h3><div class="faint small">Paste a config shared by a teammate, or pick a file.</div></div><div class="mb"><textarea id="ij" class="mono" rows="12" placeholder='{"$schema":"myelin.config/v1","config":{…}}'></textarea><input type="file" id="if" accept=".json" style="margin-top:8px"/></div><div class="mf"><button class="btn ghost" onclick="closeOverlays()">Cancel</button><button class="btn primary" id="ipv">Preview</button></div>`);
+  $("#if").onchange=async e=>{$("#ij").value=await e.target.files[0].text()};$("#ipv").onclick=async()=>{let j;try{j=JSON.parse($("#ij").value)}catch{return toast("Not valid JSON","","bad")}const p=await api("/api/config/import-preview",{method:"POST",body:j});diffModal(p,true)}}
+async function testModel(role){const ref=get("models."+role);if(!ref)return;toast(`Testing ${ref}…`,"","info");const r=await api("/api/models/test",{method:"POST",body:{ref}});toast(r.ok?`${ref} responded`:`${ref} failed`,r.ok?`${r.ms} ms`:r.error,r.ok?"ok":"bad")}
+async function browseModels(p){const r=await api(`/api/models/${p}`);modal(`<div class="mh"><h3>${esc(p)} models</h3></div><div class="mb" style="max-height:55vh;overflow:auto">${r.error?`<div class="faint">${esc(r.error)}</div>`:r.map(m=>`<div class="row" style="padding:6px 0;border-bottom:1px solid var(--border)"><span class="mono small grow">${esc(m)}</span>${["coder","reviewer","planner","default"].map(role=>`<button class="btn sm ghost" onclick="setPath('models.${role}','${esc(p)}/${esc(m)}');toast('${role} → ${esc(m)}','Save to apply','info')">${role}</button>`).join("")}</div>`).join("")}</div><div class="mf"><button class="btn" onclick="closeOverlays();renderSettings()">Done</button></div>`)}
+function addProvider(){const n=$("#cpn").value.trim(),u=$("#cpu").value.trim();if(!/^[a-z0-9-]+$/.test(n)||!u)return toast("Name (kebab-case) and URL are required","","warn");DRAFT.providers[n]={kind:$("#cpk").value,baseUrl:u,...($("#cpe").value.trim()?{apiKeyEnv:$("#cpe").value.trim()}:{})};CFG.providers[n]={...DRAFT.providers[n],custom:true};renderSettings();toast(`Added ${n}`,"Save to apply","info")}
+async function testNotify(){toast("Test sent","Check your channels","ok");await fetch(wsq("/api/notify-test"),{method:"POST"}).catch(()=>{})}
+
+/* ============================================================ overlays */
+function openDrawer(){$("#drawer").classList.add("on");$("#scrim").classList.add("on")}
+function modal(html){$("#modal").innerHTML=html;$("#modal").classList.add("on");$("#scrim").classList.add("on");setTimeout(()=>$("#modal input,#modal textarea")?.focus(),30)}
+function closeOverlays(){$("#drawer").classList.remove("on");$("#modal").classList.remove("on");$("#palette").classList.remove("on");$("#scrim").classList.remove("on");openTaskId=null;modalResolve?.(null)}
+let modalResolve=null;
+function confirmModal(title,body,ok="Confirm"){return new Promise(r=>{modal(`<div class="mh"><h3>${esc(title)}</h3></div><div class="mb muted">${esc(body)}</div><div class="mf"><button class="btn ghost" id="mc">Cancel</button><button class="btn primary" id="mo">${esc(ok)}</button></div>`);modalResolve=v=>{modalResolve=null;r(!!v)};$("#mc").onclick=()=>{const f=modalResolve;closeOverlays();f?.(false)};$("#mo").onclick=()=>{const f=modalResolve;modalResolve=null;closeOverlays();f?.(true);r(true)}})}
+function promptModal(title,body){return new Promise(r=>{modal(`<div class="mh"><h3>${esc(title)}</h3></div><div class="mb"><div class="muted" style="margin-bottom:10px">${esc(body)}</div><textarea id="pmv" rows="3"></textarea></div><div class="mf"><button class="btn ghost" id="mc">Skip</button><button class="btn primary" id="mo">Send</button></div>`);$("#mc").onclick=()=>{closeOverlays();r("")};$("#mo").onclick=()=>{const v=$("#pmv").value;closeOverlays();r(v)}})}
+
+/* ============================================================ command palette */
+let PITEMS=[],pIdx=0;
+async function openPalette(){$("#palette").classList.add("on");$("#scrim").classList.add("on");$("#pq").value="";
+  const cmds=await api("/api/commands").catch(()=>[]);const tasks=await api("/api/tasks").catch(()=>[]);
+  PITEMS=[...PAGES.map(([k,l,i])=>({g:"Go to",l,i,d:"",run:()=>go(k)})),
+    {g:"Actions",l:"New task",i:"plus",d:"C",run:()=>newTaskModal()},{g:"Actions",l:"New note",i:"brain",run:()=>newNote()},{g:"Actions",l:"New recurring job",i:"clock",d:"J",run:()=>{go("jobs");jobModal()}},{g:"Actions",l:"Add dashboard panel",i:"home",run:()=>{go("home");panelModal()}},
+    {g:"Actions",l:"Study now",i:"sparkle",d:"folders + histories",run:()=>runOp("/api/study","Study tick")},{g:"Actions",l:"Sync connectors",i:"download",run:()=>runOp("/api/sync","Connector sync")},
+    {g:"Actions",l:"Re-index code",i:"search",run:()=>runOp("/api/index","Re-index")},{g:"Actions",l:"Run evolve",i:"sparkle",d:"reflect · mine · tune",run:()=>runOp("/api/evolve","Evolve")},
+    {g:"Actions",l:"Toggle theme",i:"sun",run:toggleTheme},{g:"Actions",l:"Export config",i:"download",run:()=>location.href=wsq("/api/config/export")},
+    ...tasks.slice(0,40).map(t=>({g:"Tasks",l:`MY-${t.id} ${t.title}`,i:"board",d:t.status,run:()=>{go("board");openTask(t.id)}})),
+    ...cmds.map(c=>({g:"Copy CLI command",l:c.cmd,i:"terminal",d:c.desc,run:()=>copy(c.example||c.cmd)}))];
+  renderPalette();setTimeout(()=>$("#pq").focus(),20)}
+function renderPalette(){const q=$("#pq").value.toLowerCase().trim();const items=PITEMS.filter(x=>!q||(x.l+" "+(x.d||"")+" "+x.g).toLowerCase().includes(q)).slice(0,60);pIdx=Math.min(pIdx,Math.max(0,items.length-1));let last="";
+  $("#plist").innerHTML=items.map((x,i)=>{const h=x.g!==last?`<div class="grp">${x.g}</div>`:"";last=x.g;return`${h}<div class="it ${i===pIdx?"on":""}" data-i="${i}">${ic(x.i)}<span>${esc(x.l)}</span><span class="d">${esc(x.d||"")}</span></div>`}).join("")||`<div class="empty">No matches</div>`;
+  $("#plist").onclick=e=>{const it=e.target.closest(".it");if(it){const x=items[+it.dataset.i];closeOverlays();x.run()}};$("#palette")._items=items}
+$("#pq").oninput=()=>{pIdx=0;renderPalette()};
+$("#pq").onkeydown=e=>{const items=$("#palette")._items||[];if(e.key==="ArrowDown"){pIdx=Math.min(items.length-1,pIdx+1);renderPalette();e.preventDefault()}else if(e.key==="ArrowUp"){pIdx=Math.max(0,pIdx-1);renderPalette();e.preventDefault()}else if(e.key==="Enter"){const x=items[pIdx];if(x){closeOverlays();x.run()}}};
+document.addEventListener("keydown",e=>{const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();$("#palette").classList.contains("on")?closeOverlays():openPalette();return}
+  if(e.key==="Escape"){closeOverlays();return}if(typing)return;
+  if(e.key==="c"){e.preventDefault();newTaskModal()}else if(e.key==="j"){e.preventDefault();go("jobs");jobModal()}else if(e.key==="/"){e.preventDefault();go("search")}
+  else if(e.key==="g"){window._g=Date.now()}else if(window._g&&Date.now()-window._g<800){const m={o:"home",b:"board",j:"jobs",l:"learning",c:"chat",a:"approvals",m:"brain",s:"settings",t:"traces",f:"forge"}[e.key];if(m){go(m);window._g=0}}});
+
+/* ============================================================ boot */
+/* narrow screens: sidebar becomes a drawer */
+const drawer=o=>{$(".side").classList.toggle("open",o);$("#scrim").classList.toggle("open",o)};
+$("#mmenu").onclick=()=>drawer(true);$("#nav").addEventListener("click",e=>{if(e.target.closest("a"))drawer(false)});$("#scrim").onclick=()=>drawer(false);
+addEventListener("hashchange",()=>drawer(false));addEventListener("keydown",e=>{if(e.key==="Escape")drawer(false)});
+async function loadWorkspaces(){try{const w=await api("/api/workspaces");
+  if(w.mode!=="global"||w.workspaces.length<2){$("#ws").textContent=(w.workspaces.find(x=>x.id===w.current)||w.workspaces[0]).name;if(WS&&w.mode!=="global"){WS="";localStorage.removeItem("myelin.ws")}return}
+  if(!WS||!w.workspaces.some(x=>x.id===WS))WS=w.current;
+  const sel=id=>`<select id="${id}" class="ws-sel" aria-label="Workspace" title="Workspace (global dashboard)">${w.workspaces.filter(x=>!x.missing).map(x=>`<option value="${esc(x.id)}" ${x.id===WS?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`;
+  $("#ws").innerHTML=sel("wsSel");$("#wsM").innerHTML=sel("wsSelM"); // sidebar + narrow-screen top bar
+  const sw=e=>{localStorage.setItem("myelin.ws",e.target.value);const u=new URL(location.href);u.searchParams.set("ws",e.target.value);u.searchParams.delete("token");location.href=u.toString()};
+  $("#wsSel").onchange=sw;$("#wsSelM").onchange=sw;
+}catch{}}
+(async()=>{await loadTheme();await loadWorkspaces();refreshCounts();go(view)})();
+</script>
+</body>
+</html>

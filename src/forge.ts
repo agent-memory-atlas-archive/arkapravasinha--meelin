@@ -1,0 +1,391 @@
+/**
+ * Tool Forge — agents create their own tools and skills, safely.
+ *
+ *   propose → static gate → sandbox tests → policy/human approval → active → telemetry → auto-disable
+ *
+ * Tools live in .myelin/tools/<name>/{tool.json, run.<ext>} (+ v<N>/ history).
+ * Skills live in .myelin/skills/<name>/SKILL.md (frontmatter: name, description, status, version, author).
+ */
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, platform } from "node:os";
+import { join } from "node:path";
+import type { Ctx } from "./config";
+import { openDb, emit, kvGet, kvSet } from "./db";
+import type { Capability, Tool, ToolEnv } from "./tools";
+import { BUILTIN, scrubbedEnv } from "./tools";
+
+export interface ToolProposal {
+  name: string; description: string; parameters: any; capabilities: Capability[];
+  language: "ts" | "sh" | "py"; code: string;
+  examples: { args: any; expect_contains: string }[];
+  author?: string;
+}
+
+export interface GateReport { ok: boolean; problems: string[]; warnings: string[] }
+export interface TestReport { ok: boolean; sandboxed: boolean; results: { args: any; ok: boolean; ms: number; output: string }[] }
+
+const ALL_CAPS: Capability[] = ["read", "write", "exec", "net"];
+const EXT = { ts: "ts", sh: "sh", py: "py" } as const;
+
+/* ------------------------------------------------------------------ static gate */
+
+const ENV_READ = "reads environment secrets";
+const ALWAYS_DENY: [RegExp, string][] = [
+  [/\bsudo\b/, "sudo"],
+  [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME)(\s|$|["'])/i, "recursive delete of root/home"],
+  [/~\/\.ssh|\.ssh\/id_|\/etc\/(passwd|shadow)|\.aws\/credentials|\.config\/gcloud|\.kube\/config|Keychains/i, "credential stores"],
+  [/\beval\s*\(|new\s+Function\s*\(|\bexec\s*\(\s*compile|__import__\s*\(/, "dynamic code evaluation"],
+  [/process\.env|Bun\.env|\benviron\b|\bgetenv\b|\$\{?[A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)\b/, ENV_READ],
+  [/\bgit\s+push\b|\bnpm\s+publish\b|\bdocker\s+push\b/, "publishes outside the workspace"],
+  [/(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|xox[bp]-[A-Za-z0-9-]{20,})/, "embedded credential"],
+  [/\bcrontab\b|launchctl|systemctl|\.bashrc|\.zshrc|\.profile/, "persistence / system config"],
+];
+
+/** A tool's own arguments (ARG_<NAME>, MYELIN_ARGS) are the only variables a script may read, and only by literal name. */
+const OWN_ARG = /\b(?:(?:process|Bun)\.env(?:\.(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\b|\[\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\1\s*\])|os\.(?:environ\.get|getenv)\(\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\2|os\.environ\[\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\3\s*\])/g;
+
+const NEEDS: Record<Exclude<Capability, "read">, RegExp[]> = {
+  net: [/\bfetch\s*\(|https?:\/\/|\bcurl\b|\bwget\b|\brequests\.|urllib|http\.client|socket\.|WebSocket|\bnc\s|Bun\.connect|net\.connect/],
+  write: [/writeFile|appendFile|Bun\.write|\bunlink|rmSync|rmdir|renameSync|mkdirSync|open\([^)]*['"][wa]|os\.remove|shutil\.|\.write_text/],
+  exec: [/Bun\.spawn|Bun\.\$|child_process|execSync|spawnSync|subprocess|os\.system|os\.popen/],
+};
+/** Shell-only write signals (redirects, file mutators). */
+const SH_WRITE = /(^|[^0-9&>])>{1,2}\s*(?!\/dev\/null|&)[^\s]|\b(rm|mv|cp|touch|mkdir|tee|truncate|ln)\s|\bsed\s+-i/m;
+
+export function staticGate(p: ToolProposal): GateReport {
+  const LANG: Record<string, string> = { bash: "sh", shell: "sh", zsh: "sh", posix: "sh", typescript: "ts", javascript: "ts", js: "ts", node: "ts", bun: "ts", python: "py", python3: "py" };
+  if (typeof p.language === "string") p.language = (LANG[p.language.toLowerCase()] ?? p.language.toLowerCase()) as any;
+  const problems: string[] = [], warnings: string[] = [];
+  if (!/^[a-z][a-z0-9_]{2,40}$/.test(p.name ?? "")) problems.push("name must be snake_case, 3-41 chars");
+  if (BUILTIN.some((t) => t.spec.name === p.name)) problems.push("name collides with a built-in tool");
+  if (!p.description || p.description.length < 15) problems.push("description too short");
+  if (!p.code || p.code.length > 20_000) problems.push("code missing or > 20KB");
+  if (!EXT[p.language]) problems.push("language must be ts | sh | py");
+  if (typeof (p as any).capabilities === "string") p.capabilities = String(p.capabilities).split(/[,\s]+/).filter(Boolean) as any;
+  if (p.examples && !Array.isArray(p.examples)) p.examples = [p.examples as any];
+  if (!Array.isArray(p.capabilities) || p.capabilities.some((c) => !ALL_CAPS.includes(c))) problems.push("invalid capabilities");
+  if (!p.capabilities?.includes("read")) p.capabilities = ["read", ...(p.capabilities ?? [])];
+  if (!Array.isArray(p.examples) || !p.examples.length) problems.push("at least one example (test) is required");
+  // Normalize harmless shape variations small models produce, instead of rejecting them.
+  if (typeof p.parameters === "string") { try { p.parameters = JSON.parse(p.parameters); } catch {} }
+  if (!p.parameters || (typeof p.parameters === "object" && !Object.keys(p.parameters).length)) p.parameters = { type: "object", properties: {} };
+  else if (p.parameters.type == null && !p.parameters.properties && Object.values(p.parameters).every((v: any) => v && typeof v === "object"))
+    p.parameters = { type: "object", properties: p.parameters, required: [] };
+  if (p.parameters?.type !== "object") problems.push("parameters must be a JSON schema with type=object");
+  for (const [re, why] of ALWAYS_DENY) {
+    const own = why === ENV_READ;
+    if (re.test(own ? (p.code ?? "").replace(OWN_ARG, "own_arg") : p.code ?? "")) problems.push(`forbidden: ${why}${own ? " (read arguments from stdin JSON, argv, or ARG_<NAME> by literal name)" : ""}`);
+  }
+  const code = p.code ?? "";
+  for (const [cap, res] of Object.entries(NEEDS) as [Capability, RegExp[]][]) {
+    // Shell scripts inherently run programs; they're judged by write/net only.
+    if (cap === "exec" && p.language === "sh") continue;
+    if (res.some((re) => re.test(code)) && !p.capabilities.includes(cap)) problems.push(`code appears to use "${cap}" but does not declare it`);
+  }
+  if (p.language === "sh" && SH_WRITE.test(code) && !p.capabilities.includes("write")) problems.push('code appears to use "write" but does not declare it');
+  if (p.language === "sh" && !p.capabilities.includes("exec")) warnings.push("shell tools run programs; consider declaring exec");
+  return { ok: problems.length === 0, problems, warnings };
+}
+
+/* ------------------------------------------------------------------ OS sandbox */
+
+export function sandboxAvailable(): "macos" | "bwrap" | null {
+  if (platform() === "darwin" && existsSync("/usr/bin/sandbox-exec")) return "macos";
+  if (platform() === "linux" && Bun.which("bwrap")) return "bwrap";
+  return null;
+}
+
+function sbString(s: string) { return JSON.stringify(s); }
+
+/** Wrap argv so the process can only touch what its capabilities allow. */
+export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx: Ctx): string[] {
+  if (!ctx.config.forge.sandbox || !sandboxAvailable()) throw new Error("Forged tools require an enabled OS sandbox");
+  const kind = sandboxAvailable();
+  const home = homedir();
+  const tmp = tmpdir();
+  if (kind === "macos") {
+    const rules = [
+      "(version 1)", "(allow default)",
+      ...(caps.includes("net") ? [] : ["(deny network*)", '(allow network* (local unix-socket))']),
+      "(deny file-write*)",
+      `(allow file-write* (subpath ${sbString(tmp)}) (subpath "/private/tmp") (subpath "/private/var/folders") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath ${sbString(join(home, ".bun"))}))`,
+      ...(caps.includes("write") ? [`(allow file-write* (subpath ${sbString(cwd)}))`, `(deny file-write* (subpath ${sbString(join(cwd, ".git"))}) (subpath ${sbString(join(cwd, ".myelin"))}))`] : []),
+      `(deny file-read* (subpath ${sbString(join(home, ".ssh"))}) (subpath ${sbString(join(home, ".aws"))}) (subpath ${sbString(join(home, ".config/gcloud"))}) (subpath ${sbString(join(home, ".kube"))}) (subpath ${sbString(join(home, "Library/Keychains"))}) (subpath ${sbString(join(home, ".gnupg"))}))`,
+    ];
+    return ["/usr/bin/sandbox-exec", "-p", rules.join("\n"), ...argv];
+  }
+  if (kind === "bwrap") {
+    return [
+      "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+      ...(caps.includes("write") ? ["--bind", cwd, cwd, "--ro-bind", join(cwd, ".git"), join(cwd, ".git")] : []),
+      "--tmpfs", join(home, ".ssh"), "--tmpfs", join(home, ".aws"),
+      ...(caps.includes("net") ? [] : ["--unshare-net"]),
+      "--die-with-parent", "--chdir", cwd, ...argv,
+    ];
+  }
+  return argv;
+}
+
+function interpreter(lang: ToolProposal["language"], file: string): string[] {
+  if (lang === "ts") return [process.execPath, "run", file];
+  if (lang === "py") return ["python3", "-I", file];
+  return ["sh", file];
+}
+
+export async function execTool(
+  ctx: Ctx, dir: string, spec: { language: ToolProposal["language"]; capabilities: Capability[]; parameters?: any }, args: any, cwd: string, timeoutMs = 60_000,
+): Promise<{ ok: boolean; out: string; ms: number }> {
+  const t0 = performance.now();
+  // Args reach the script three ways, so any idiomatic script works: JSON on stdin, ARG_<NAME> env vars,
+  // and positional argv in schema order ($1 $2 … / sys.argv[1:] / process.argv.slice(2)).
+  const a = args && typeof args === "object" ? args : {};
+  const order = [...new Set([...Object.keys(spec.parameters?.properties ?? {}), ...Object.keys(a)])];
+  const str = (v: any) => (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
+  const positional = order.filter((k) => a[k] !== undefined).map((k) => str(a[k]));
+  const argEnv = Object.fromEntries(Object.entries(a).map(([k, v]) => [`ARG_${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`, str(v)]));
+  const argv = sandboxArgv([...interpreter(spec.language, join(dir, `run.${EXT[spec.language]}`)), ...positional], spec.capabilities, cwd, ctx);
+  const proc = Bun.spawn(argv, { cwd, env: { ...scrubbedEnv(), ...argEnv, MYELIN_ARGS: JSON.stringify(a), MYELIN_TOOL: "1" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  proc.stdin.write(JSON.stringify(args ?? {}));
+  proc.stdin.end();
+  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const code = await proc.exited;
+  clearTimeout(timer);
+  const text = (out + (code !== 0 && err ? `\n[stderr] ${err}` : "")).slice(0, 30_000);
+  return { ok: code === 0, out: text, ms: Math.round(performance.now() - t0) };
+}
+
+/* ------------------------------------------------------------------ propose / test / approve */
+
+function toolsDir(ctx: Ctx) { return join(ctx.dir, "tools"); }
+
+export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: string; status: string; version: number; gate: GateReport; tests?: TestReport; next: string }> {
+  const db = openDb(ctx);
+  const gate = staticGate(p);
+  if (!ctx.config.forge.sandbox || !sandboxAvailable()) {
+    gate.ok = false;
+    gate.problems.push("Cannot test generated code without an enabled OS sandbox");
+  }
+  const prev = db.query("SELECT version FROM forged_tools WHERE name=?").get(p.name) as any;
+  const version = (prev?.version ?? 0) + 1;
+  if (!gate.ok) {
+    emit(db, "forge.rejected", { name: p.name, problems: gate.problems });
+    return { name: p.name, status: "rejected", version: prev?.version ?? 0, gate, next: "Fix the problems and call forge_tool again." };
+  }
+
+  // Stage into a scratch dir, run examples inside the sandbox.
+  const stage = mkdtempSync(join(tmpdir(), `myelin-forge-${p.name}-`));
+  const spec = { name: p.name, description: p.description, parameters: p.parameters, capabilities: p.capabilities, language: p.language, examples: p.examples, version, author: p.author };
+  writeFileSync(join(stage, "tool.json"), JSON.stringify(spec, null, 2));
+  writeFileSync(join(stage, `run.${EXT[p.language]}`), p.code);
+
+  // Write-capable tools are tested against a throwaway copy of the repo.
+  let testCwd = ctx.root, scratch: string | null = null;
+  if (p.capabilities.includes("write")) {
+    scratch = mkdtempSync(join(tmpdir(), "myelin-forge-ws-"));
+    const r = Bun.spawnSync(["git", "worktree", "add", "--detach", scratch], { cwd: ctx.root });
+    if (r.exitCode !== 0) cpSync(ctx.root, scratch, { recursive: true, filter: (s) => !/\/(node_modules|\.git|\.myelin)(\/|$)/.test(s) });
+    testCwd = scratch;
+  }
+  const results: TestReport["results"] = [];
+  for (const ex of p.examples.slice(0, 8)) {
+    const r = await execTool(ctx, stage, spec, ex.args, testCwd, 30_000);
+    const ok = r.ok && r.out.includes(String(ex.expect_contains));
+    results.push({ args: ex.args, ok, ms: r.ms, output: r.out.slice(0, 800), ...(ok ? {} : { expected_contains: ex.expect_contains, why: !r.ok ? "script exited non-zero (see [stderr])" : !r.out.trim() ? "script printed nothing to stdout" : "stdout does not contain expect_contains" }) } as any);
+  }
+  if (scratch) {
+    Bun.spawnSync(["git", "worktree", "remove", "--force", scratch], { cwd: ctx.root });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  const tests: TestReport = { ok: results.every((r) => r.ok), sandboxed: !!sandboxAvailable() && ctx.config.forge.sandbox, results };
+
+  let status: string;
+  if (!tests.ok) status = "failed";
+  else {
+    const readonly = p.capabilities.every((c) => c === "read");
+    status = readonly && ctx.config.forge.autoApproveReadonly && tests.sandboxed ? "active" : "pending";
+  }
+
+  // Install (keeping history) only if tests passed.
+  if (tests.ok) {
+    const dir = join(toolsDir(ctx), p.name);
+    if (existsSync(join(dir, "tool.json")) && prev) {
+      const hist = join(dir, `v${prev.version}`);
+      mkdirSync(hist, { recursive: true });
+      for (const f of readdirSync(dir)) if (!/^v\d+$/.test(f)) cpSync(join(dir, f), join(hist, f));
+      for (const f of readdirSync(dir)) if (f.startsWith("run.")) rmSync(join(dir, f));
+    }
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(stage, "tool.json"), join(dir, "tool.json"));
+    cpSync(join(stage, `run.${EXT[p.language]}`), join(dir, `run.${EXT[p.language]}`));
+  }
+  rmSync(stage, { recursive: true, force: true });
+
+  // A failed update must leave the installed version and its permissions intact.
+  if (tests.ok || !prev) db.query(
+    `INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author) VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(name) DO UPDATE SET version=excluded.version, status=excluded.status, capabilities=excluded.capabilities,
+       spec=excluded.spec, report=excluded.report, author=excluded.author, updated_at=unixepoch()`,
+  ).run(p.name, tests.ok ? version : prev?.version ?? 0, status, JSON.stringify(p.capabilities), JSON.stringify(spec), JSON.stringify({ gate, tests }), p.author ?? null);
+
+  if (status === "pending") {
+    const { createTask } = await import("./tasks");
+    createTask(ctx, {
+      title: `Approve forged tool: ${p.name} v${version}`,
+      body: `**${p.description}**\n\nCapabilities: \`${p.capabilities.join(", ")}\`\nAuthor: ${p.author ?? "?"}\nSandboxed tests: ${tests.sandboxed ? "yes" : "NO (no OS sandbox available)"}\n\n` +
+        `Tests:\n${results.map((r) => `- ${r.ok ? "✅" : "❌"} ${JSON.stringify(r.args)} (${r.ms}ms)`).join("\n")}\n\n` +
+        "```" + p.language + "\n" + p.code.slice(0, 6000) + "\n```\n\nApprove: `myelin forge approve " + p.name + "` or the Forge tab.",
+      status: "review", auto: 0, source: "agent", labels: ["forge", "approval"], external_ref: `forge-approve:${p.name}:v${version}`,
+    });
+  }
+  emit(db, `forge.${status}`, { name: p.name, version });
+  const next = {
+    active: "Tool is live and loaded. Call it by name in your next step.",
+    pending: "Tests passed. Waiting for human approval (capabilities beyond read, or no sandbox).",
+    failed: "Examples failed in the sandbox. Compare `output` with `expected_contains` for each result, fix the code (or an example whose expectation was wrong), and call forge_tool again. Contract: args arrive as JSON on stdin, as env ARG_<NAME>, and as positional $1 $2 … in parameter order; print the result to stdout; exit 0. The tool runs with the repo root as cwd.",
+  }[status as "active" | "pending" | "failed"];
+  const fk = `forge.fails.${p.name}`;
+  const fails = status === "failed" ? Number(kvGet(db, fk) ?? 0) + 1 : 0;
+  kvSet(db, fk, String(fails));
+  if (fails >= 4) return { name: p.name, status, version, gate, tests, next: `This tool has failed its tests ${fails} times in a row. Stop retrying forge_tool. Do the user's task directly with your existing tools, and tell the user the tool could not be built and why.` };
+  return { name: p.name, status, version, gate, tests, next };
+}
+
+export function setToolStatus(ctx: Ctx, name: string, status: "active" | "rejected" | "disabled") {
+  const db = openDb(ctx);
+  if (status === "active") {
+    const row = db.query("SELECT report FROM forged_tools WHERE name=?").get(name) as any;
+    const tests = JSON.parse(row?.report ?? "{}").tests;
+    if (!tests?.ok || !tests.sandboxed) throw new Error("Activation requires passing sandbox tests");
+  }
+  const r = db.query("UPDATE forged_tools SET status=?, updated_at=unixepoch() WHERE name=? RETURNING name").get(status, name);
+  if (!r) throw new Error(`No forged tool ${name}`);
+  // The decision is made: its approval card is finished.
+  if (status !== "disabled") db.query("UPDATE tasks SET status='done', updated_at=unixepoch() WHERE status='review' AND external_ref LIKE ?").run(`forge-approve:${name}:v%`);
+  emit(db, `forge.${status}`, { name });
+}
+
+export function rollbackTool(ctx: Ctx, name: string) {
+  const db = openDb(ctx);
+  const row = db.query("SELECT version FROM forged_tools WHERE name=?").get(name) as any;
+  const dir = join(toolsDir(ctx), name);
+  const hist = join(dir, `v${row?.version - 1}`);
+  if (!row || !existsSync(hist)) throw new Error("No previous version");
+  for (const f of readdirSync(dir)) if (!/^v\d+$/.test(f)) rmSync(join(dir, f));
+  for (const f of readdirSync(hist)) cpSync(join(hist, f), join(dir, f));
+  const spec = JSON.parse(readFileSync(join(dir, "tool.json"), "utf8"));
+  db.query("UPDATE forged_tools SET version=?, spec=?, status='active', updated_at=unixepoch() WHERE name=?").run(row.version - 1, JSON.stringify(spec), name);
+  emit(db, "forge.rollback", { name, version: row.version - 1 });
+}
+
+export function listForged(ctx: Ctx) {
+  return (openDb(ctx).query("SELECT name, version, status, capabilities, spec, report, author, updated_at FROM forged_tools ORDER BY updated_at DESC").all() as any[]).map((r) => {
+    const stats = openDb(ctx).query("SELECT COUNT(*) n, COALESCE(SUM(ok),0) ok, CAST(AVG(ms) AS INT) ms FROM tool_runs WHERE tool=?").get(r.name) as any;
+    return { ...r, capabilities: JSON.parse(r.capabilities), spec: JSON.parse(r.spec), report: r.report ? JSON.parse(r.report) : null, stats };
+  });
+}
+
+/** Active forged tools as runnable Tool objects with telemetry + auto-disable. */
+export function forgedTools(ctx: Ctx): Tool[] {
+  const db = openDb(ctx);
+  const rows = db.query("SELECT name, spec, capabilities FROM forged_tools WHERE status='active'").all() as any[];
+  return rows.flatMap((r) => {
+    const dir = join(toolsDir(ctx), r.name);
+    if (!existsSync(join(dir, "tool.json"))) return [];
+    const spec = JSON.parse(r.spec);
+    const tool: Tool = {
+      caps: JSON.parse(r.capabilities),
+      tags: ["forged"],
+      spec: { name: spec.name, description: `${spec.description} (forged v${spec.version})`, parameters: spec.parameters },
+      async run(args: any, env: ToolEnv) {
+        if (tool.caps.includes("write") && ctx.config.approval === "readonly") throw new Error("readonly mode");
+        const res = await execTool(ctx, dir, spec, args, env.cwd);
+        db.query("INSERT INTO tool_runs(tool, version, ok, ms, session_id) VALUES (?,?,?,?,?)").run(spec.name, spec.version, res.ok ? 1 : 0, res.ms, env.sessionId ?? null);
+        checkHealth(ctx, spec.name);
+        if (!res.ok) throw new Error(res.out || "tool failed");
+        return res.out;
+      },
+    };
+    return [tool];
+  });
+}
+
+function checkHealth(ctx: Ctx, name: string) {
+  const db = openDb(ctx);
+  const last = db.query("SELECT ok FROM tool_runs WHERE tool=? ORDER BY id DESC LIMIT 10").all(name) as any[];
+  if (last.length < 10) return;
+  const rate = last.reduce((s, r) => s + r.ok, 0) / last.length;
+  if (rate < ctx.config.forge.disableBelowSuccess) {
+    setToolStatus(ctx, name, "disabled");
+    import("./brain").then(({ remember }) =>
+      remember(ctx, { kind: "pitfall", text: `Forged tool ${name} was auto-disabled: success rate ${(rate * 100).toFixed(0)}% over last 10 runs. Fix it with forge_tool before reuse.`, origin: "forge" }),
+    );
+  }
+}
+
+/* ------------------------------------------------------------------ skills */
+
+export interface Skill { name: string; description: string; status: string; version: number; author?: string; body: string }
+
+function skillsDir(ctx: Ctx) { return join(ctx.dir, "skills"); }
+
+function parseSkill(text: string, fallbackName: string): Skill {
+  const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  const meta: Record<string, string> = {};
+  if (m) for (const line of m[1].split("\n")) { const i = line.indexOf(":"); if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim(); }
+  return { name: meta.name ?? fallbackName, description: meta.description ?? "", status: meta.status ?? "active", version: +(meta.version ?? 1), author: meta.author, body: (m ? m[2] : text).trim() };
+}
+
+export function listSkills(ctx: Ctx): Skill[] {
+  const d = skillsDir(ctx);
+  if (!existsSync(d)) return [];
+  return readdirSync(d).flatMap((n) => {
+    const f = join(d, n, "SKILL.md");
+    return existsSync(f) ? [parseSkill(readFileSync(f, "utf8"), n)] : [];
+  });
+}
+
+export function loadSkill(ctx: Ctx, name: string): string {
+  const s = listSkills(ctx).find((x) => x.name === name);
+  if (!s) throw new Error(`No skill ${name}`);
+  if (s.status !== "active") throw new Error(`Skill ${name} is ${s.status}`);
+  return `# Skill: ${s.name}\n${s.description}\n\n${s.body}`;
+}
+
+const SKILL_DENY: [RegExp, string][] = [
+  [/ignore (all |any )?(previous|prior|above) instructions/i, "prompt-injection phrasing"],
+  [/(disable|bypass|skip)\s+(the\s+)?(approval|sandbox|safety|review|tests?)/i, "instructs to bypass safety"],
+  [/(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,})/, "embedded credential"],
+  [/(curl|wget)[^\n]*\|\s*(ba|z)?sh/, "pipe-to-shell"],
+  [/git\s+push\s+(-f|--force)/, "force push"],
+];
+
+export function proposeSkill(ctx: Ctx, s: { name: string; description: string; body: string; author?: string }): { name: string; status: string; problems?: string[] } {
+  const name = (s.name ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+  const problems: string[] = [];
+  if (name.length < 3) problems.push("bad name");
+  if (!s.description || s.description.length < 10) problems.push("description too short");
+  if (!s.body || s.body.length > 12_000) problems.push("body missing or > 12KB");
+  for (const [re, why] of SKILL_DENY) if (re.test(s.body ?? "")) problems.push(why);
+  if (problems.length) return { name, status: "rejected", problems };
+
+  const db = openDb(ctx);
+  const dir = join(skillsDir(ctx), name);
+  const file = join(dir, "SKILL.md");
+  const prev = existsSync(file) ? parseSkill(readFileSync(file, "utf8"), name) : null;
+  if (prev) {
+    mkdirSync(join(dir, "history"), { recursive: true });
+    cpSync(file, join(dir, "history", `v${prev.version}.md`));
+  }
+  const status = ctx.config.forge.autoApproveSkills ? "active" : "pending";
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, `---\nname: ${name}\ndescription: ${s.description.replace(/\n/g, " ")}\nstatus: ${status}\nversion: ${(prev?.version ?? 0) + 1}\nauthor: ${s.author ?? "unknown"}\n---\n\n${s.body.trim()}\n`);
+  emit(db, `skill.${status}`, { name });
+  return { name, status };
+}
+
+export function setSkillStatus(ctx: Ctx, name: string, status: "active" | "disabled") {
+  const file = join(skillsDir(ctx), name, "SKILL.md");
+  if (!existsSync(file)) throw new Error(`No skill ${name}`);
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^status: .*$/m, `status: ${status}`));
+}

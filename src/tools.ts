@@ -1,0 +1,537 @@
+import { lstatSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { WINDOWS, aliasName, gitBash, grepPath, relPath, slashed } from "./platform";
+import type { Ctx } from "./config";
+import { openDb, emit } from "./db";
+import type { ToolSpec } from "./providers";
+import { search, formatHits, terms } from "./search";
+import { recall, remember, formatMemories, searchBrains, MEMORY_KINDS } from "./brain";
+
+export type Capability = "read" | "write" | "exec" | "net";
+
+export interface ToolEnv {
+  ctx: Ctx;
+  cwd: string;                 // task worktree or repo root
+  sessionId?: number;
+  taskId?: number;
+  role: string;
+  filesRead: Set<string>;
+  filesWritten: Set<string>;
+  active: Set<string>;         // tool names exposed to the model this session
+  readonly?: boolean;          // sub-agents: only read tools may run
+  depth?: number;              // delegation depth
+  signal?: AbortSignal;        // stops helpers together with the agent that started them
+  send?: (e: { type: string; [k: string]: any }) => void; // progress into this agent's event stream
+  ask?: (question: string) => Promise<boolean>;
+  /** path → "mtime:start-end" of reads already in the transcript (dedupes unchanged re-reads). */
+  readCache?: Map<string, string>;
+}
+
+export interface Tool {
+  spec: ToolSpec;
+  caps: Capability[];
+  /** Core tools are always exposed; others are retrieved by the tool index. */
+  core?: boolean;
+  tags?: string[];
+  run(args: any, env: ToolEnv): Promise<string>;
+}
+
+/* ------------------------------------------------------------------ guards */
+
+const SECRET_FILE = /(^|\/)(\.env(\..*)?|id_rsa|id_ed25519|.*\.pem|.*\.key|credentials(\.json)?|\.npmrc|\.netrc|\.pypirc)$/i;
+const DANGEROUS_SH = [
+  /\brm\s+-[a-z]*r[a-z]*f?\s+(\/|~|\$HOME|\*)(\s|$)/i, /\bsudo\b/, /\bmkfs\b/, /\bdd\s+if=/, /:\(\)\s*\{\s*:\|:&\s*\};:/,
+  /\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, /\bgit\s+push\b.*(--force|-f)\b/, /\bchmod\s+-R\s+777\s+\//, />\s*\/dev\/sd/,
+  /\bshutdown\b|\breboot\b/, /~\/\.ssh|\/etc\/shadow/, /\bprintenv\b|\benv\s*$/,
+  // PowerShell and cmd: wiping a drive or the home folder, running a download
+  /\b(remove-item|ri|rd|rmdir|del|erase)\b(?=.*\s[-\/](r|s)\w*)(?=.*\s["']?([a-z]:[\\\/]?|~|\$home|\$env:userprofile|%userprofile%)\*?["']?(\s|$))/i,
+  /\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|]*\|\s*(iex|invoke-expression)\b/i, /\bformat(-volume\b|(\.com)?\s+[a-z]:)/i,
+];
+
+/** Returns the matching rule if a shell command is refused outright (checked before any approval). */
+export function dangerousCommand(cmd: string): RegExp | null {
+  for (const re of DANGEROUS_SH) if (re.test(cmd)) return re;
+  return null;
+}
+
+export function safePath(env: ToolEnv, p: string, write = false): string {
+  const abs = resolve(env.cwd, p);
+  const root = resolve(env.cwd);
+  if (abs !== root && !abs.startsWith(root + sep)) throw new Error(`Path escapes workspace: ${p}`);
+  const rel = relative(root, abs);
+  if (WINDOWS && rel.split(sep).some(aliasName)) throw new Error(`Refused: ${p} uses a name that Windows reads as another one`);
+  let part = root;
+  for (const name of rel.split(sep).filter(Boolean)) {
+    part = join(part, name);
+    if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("Refused symbolic link in workspace path");
+  }
+  if (SECRET_FILE.test(rel.split(sep).join("/"))) throw new Error(`Refused: ${rel} looks like a secrets file`);
+  const low = slashed(rel).toLowerCase(); // ".GIT" is ".git" on Windows and macOS
+  if (write && /^\.(git|myelin)(\/|$)/.test(low))
+    throw new Error(`Refused: ${rel} is protected (harness state is changed only by humans or the forge pipeline)`);
+  if (low.startsWith(".myelin/brain.db") || low.startsWith(".myelin/worktrees")) throw new Error(`Refused: ${rel} is harness state`);
+  return abs;
+}
+
+export function scrubbedEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v == null) continue;
+    if (/KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Platform shell: sh on macOS/Linux; on Windows Git Bash if present (most agent commands are POSIX), else PowerShell. */
+export function shellArgv(cmd: string): string[] {
+  if (!WINDOWS) return ["sh", "-c", cmd];
+  const bash = gitBash();
+  if (bash) return [bash, "-lc", cmd];
+  return [Bun.which("pwsh") ?? "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd];
+}
+
+export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}) {
+  const proc = Bun.spawn(shellArgv(cmd), { cwd, env: { ...scrubbedEnv(), ...extraEnv }, stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const code = await proc.exited;
+  clearTimeout(timer);
+  return { code, out, err };
+}
+
+function cap(s: string, n = 30_000) {
+  return s.length > n ? s.slice(0, n / 2) + `\n…[${s.length - n} chars trimmed]…\n` + s.slice(-n / 2) : s;
+}
+
+/* ------------------------------------------------------------------ built-in tools */
+
+const obj = (props: Record<string, any>, required: string[] = []) => ({ type: "object", properties: props, required });
+
+/**
+ * One replacement. Exact match first. If that fails, accept a snippet that differs only by indentation, and only when
+ * it matches whole lines in exactly one place with one consistent shift; the replacement is shifted the same way.
+ * Anything ambiguous is refused with the closest real text, so the model can correct itself instead of retrying blind.
+ */
+export function replaceText(text: string, old: string, neu: string, all = false): { text: string; count: number; reindented: boolean } {
+  // Windows line endings: models write "\n". Match without the "\r", then put it back.
+  if (text.includes("\r\n") && !/[^\r]\n|^\n/.test(text)) {
+    const lf = (s: string) => s.replaceAll("\r\n", "\n"), r = replaceText(lf(text), lf(old), lf(neu), all);
+    return { ...r, text: r.text.replaceAll("\n", "\r\n") };
+  }
+  if (!old) throw new Error("old text is empty; use write_file to create or replace a whole file.");
+  const count = text.split(old).length - 1;
+  if (count > 1 && !all) throw new Error(`old text matches ${count} times; add surrounding context or set replace_all.`);
+  if (count) return { text: all ? text.split(old).join(neu) : text.replace(old, () => neu), count, reindented: false };
+
+  const F = text.split("\n"), O = old.replace(/\n$/, "").split("\n"), N = neu.replace(/\n$/, "").split("\n");
+  const lead = (s: string) => s.match(/^[ \t]*/)![0];
+  const at: number[] = [];
+  if (O.some((l) => l.trim())) for (let j = 0; j + O.length <= F.length; j++) if (O.every((l, i) => l.trim() === F[j + i].trim())) at.push(j);
+  if (at.length === 1) {
+    const j = at[0];
+    const spaces = O.every((l, i) => !lead(l).includes("\t") && !lead(F[j + i]).includes("\t")) && N.every((l) => !lead(l).includes("\t"));
+    const deltas = O.map((l, i) => (l.trim() ? lead(F[j + i]).length - lead(l).length : null));
+    const rest = new Set(deltas.slice(1).filter((d) => d !== null));
+    if (spaces && rest.size <= 1 && deltas[0] !== null) {
+      const d0 = deltas[0], d = rest.size ? [...rest][0]! : d0;
+      const shifted = N.map((l, i) => { const k = i ? d : d0; return !l.trim() ? l : k >= 0 ? " ".repeat(k) + l : lead(l).length >= -k ? l.slice(-k) : null; });
+      if (shifted.every((l) => l !== null)) return { text: [...F.slice(0, j), ...(shifted as string[]), ...F.slice(j + O.length)].join("\n"), count: 1, reindented: true };
+    }
+  }
+  const first = O.find((l) => l.trim())?.trim();
+  const near = first ? F.findIndex((l) => l.trim() === first) : -1;
+  throw new Error("old text not found. " + (near >= 0 ? `Closest text in the file (line ${near + 1}), copy it exactly:\n${F.slice(near, near + Math.min(O.length, 12)).join("\n")}` : "Re-read the file and copy the exact text."));
+}
+
+export const BUILTIN: Tool[] = [
+  {
+    core: true, caps: ["read"],
+    spec: {
+      name: "read_file",
+      description: "Read a file. Each line is shown as its number, a tab, then the exact text. Reads at most 400 lines per call: use start/end for big files (find the spot first with grep or symbols — don't read whole files to look for something). Re-reading an unchanged range returns a short notice instead of the content.",
+      parameters: obj({ path: { type: "string" }, start: { type: "integer", description: "1-based first line" }, end: { type: "integer", description: "last line (inclusive)" } }, ["path"]),
+    },
+    async run(a, env) {
+      const abs = safePath(env, a.path);
+      const st = statSync(abs);
+      if (st.isDirectory()) return `${a.path} is a directory — use list_files or glob.`;
+      const rel = relPath(env.cwd, abs);
+      const buf = readFileSync(abs);
+      if (buf.subarray(0, 8000).includes(0)) return `${rel} is a binary file (${st.size} bytes); not shown.`;
+      const lines = buf.toString("utf8").split(/\r?\n/);
+      const s = Math.max(1, a.start ?? 1), e = Math.min(lines.length, a.end ?? s + 399, s + 399);
+      // Token saver: the same unchanged range is already in the transcript.
+      const key = `${st.mtimeMs}:${s}-${e}`;
+      env.readCache ??= new Map();
+      if (env.readCache.get(rel) === key) return `${rel} lines ${s}-${e} are unchanged since you last read them (see above).`;
+      env.readCache.set(rel, key);
+      env.filesRead.add(rel);
+      const body = lines.slice(s - 1, e).map((l, i) => `${String(s + i).padStart(5)}\t${l.length > 500 ? l.slice(0, 500) + " …[line truncated]" : l}`).join("\n");
+      return body + (e < lines.length ? `\n… ${lines.length - e} more lines (${lines.length} total). Continue with start=${e + 1}.` : "");
+    },
+  },
+  {
+    core: true, caps: ["write"],
+    spec: {
+      name: "edit_file",
+      description: "Replace an exact, unique snippet in a file. old must appear exactly once (add context to disambiguate). Use replace_all for renames.",
+      parameters: obj({ path: { type: "string" }, old: { type: "string" }, new: { type: "string" }, replace_all: { type: "boolean" } }, ["path", "old", "new"]),
+    },
+    async run(a, env) {
+      const abs = safePath(env, a.path, true);
+      const text = readFileSync(abs, "utf8");
+      const r = replaceText(text, a.old, a.new, a.replace_all);
+      writeFileSync(abs, r.text);
+      env.filesWritten.add(relPath(env.cwd, abs));
+      return `Edited ${a.path} (${r.count} replacement${r.count > 1 ? "s" : ""}${r.reindented ? ", indentation adjusted to match the file" : ""}).`;
+    },
+  },
+  {
+    core: true, caps: ["write"],
+    spec: { name: "write_file", description: "Create or overwrite a whole file.", parameters: obj({ path: { type: "string" }, content: { type: "string" } }, ["path", "content"]) },
+    async run(a, env) {
+      const abs = safePath(env, a.path, true);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, a.content);
+      env.filesWritten.add(relPath(env.cwd, abs));
+      return `Wrote ${a.path} (${a.content.length} bytes).`;
+    },
+  },
+  {
+    core: true, caps: ["exec"],
+    spec: {
+      name: "bash",
+      description: "Run a shell command in the workspace (tests, builds, git, package managers). Secrets are removed from env. Timeout default 120s.",
+      parameters: obj({ command: { type: "string" }, timeout_s: { type: "integer" } }, ["command"]),
+    },
+    async run(a, env) {
+      const bad = dangerousCommand(a.command);
+      if (bad) throw new Error(`Refused dangerous command (matches ${bad}). Ask the human to run it.`);
+      const r = await runShell(a.command, env.cwd, Math.min(600, a.timeout_s ?? 120) * 1000);
+      return cap(`exit ${r.code}\n${r.out}${r.err ? `\n[stderr]\n${r.err}` : ""}`);
+    },
+  },
+  {
+    core: true, caps: ["read"],
+    spec: {
+      name: "search",
+      description: "Hybrid semantic+keyword search over the codebase AND team knowledge (jira, email, meetings). Learns from past sessions. Use before grep.",
+      parameters: obj({ query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["code", "jira", "email", "meeting", "session"] } }, k: { type: "integer" } }, ["query"]),
+    },
+    async run(a, env) {
+      const hits = await search(env.ctx, a.query, { k: a.k ?? 8, kinds: a.kinds });
+      for (const h of hits) if (h.kind === "code") env.filesRead.add(h.source);
+      // brain.searchAlways: every search also looks in the brain(s), so learned pitfalls surface next to the code.
+      const mem = env.ctx.config.brain?.searchAlways !== false && !a.kinds ? searchBrains(env.ctx, a.query, 4) : [];
+      return formatHits(hits) + (mem.length ? `\n\n## From the brain\n${formatMemories(mem)}` : "");
+    },
+  },
+  {
+    core: true, caps: ["read"],
+    spec: { name: "recall", description: "Search the brain: learned memories (facts, lessons, pitfalls, decisions, preferences) from this workspace, the global brain and every connected brain (other workspaces, shared @team brains). Results from other brains are marked with where they came from.", parameters: obj({ query: { type: "string" } }, ["query"]) },
+    async run(a, env) {
+      const ms = searchBrains(env.ctx, a.query, 12);
+      return ms.length ? formatMemories(ms) : "No memories yet.";
+    },
+  },
+  {
+    core: true, caps: ["read"],
+    spec: {
+      name: "find_tools",
+      description: "Search the tool & skill index for capabilities not currently loaded (forged tools, task board, git, skills). Matching tools become available immediately.",
+      parameters: obj({ query: { type: "string" } }, ["query"]),
+    },
+    async run(a, env) {
+      const { findTools } = await import("./toolindex");
+      const found = await findTools(env.ctx, a.query, 6);
+      if (!found.length) return "No matching tools or skills.";
+      const lines: string[] = [];
+      for (const f of found) {
+        if (f.kind === "tool") { env.active.add(f.name); lines.push(`tool ${f.name}: ${f.description}  [now loaded]`); }
+        else lines.push(`skill ${f.name}: ${f.description}  [load with use_skill]`);
+      }
+      env.active.add("use_skill");
+      return lines.join("\n");
+    },
+  },
+  {
+    caps: ["read"], tags: ["files", "regex", "ripgrep"],
+    spec: {
+      name: "grep",
+      description: "Fast regex search (ripgrep; respects .gitignore). Prefer this over reading files. mode: 'content' (matching lines, default), 'files' (just paths — cheapest), 'count' (matches per file). Use context for surrounding lines, glob or type to narrow (e.g. glob '*.ts', type 'py').",
+      parameters: obj({
+        pattern: { type: "string" }, path: { type: "string" }, glob: { type: "string" }, type: { type: "string" },
+        mode: { type: "string", enum: ["content", "files", "count"] }, context: { type: "integer" }, ignore_case: { type: "boolean" }, limit: { type: "integer", description: "max lines returned (default 80; what is left out is counted per file)" },
+      }, ["pattern"]),
+    },
+    async run(a, env) {
+      const dir = safePath(env, a.path ?? ".");
+      const limit = Math.min(Math.max(1, a.limit ?? 80), 1000);
+      const rg = Bun.which("rg");
+      const mode = a.mode ?? "content";
+      let cmd: string[];
+      if (rg) {
+        cmd = [rg, "--no-heading", "--path-separator", "/", "--color", "never", "--max-columns", "240", "--max-columns-preview", ...(a.ignore_case ? ["-i"] : ["-S"]), ...(a.glob ? ["-g", a.glob] : []), ...(a.type ? ["-t", a.type] : [])];
+        if (mode === "files") cmd.push("-l"); else if (mode === "count") cmd.push("-c"); else { cmd.push("-n"); if (a.context) cmd.push("-C", String(Math.min(a.context, 10))); }
+        cmd.push("-e", a.pattern, dir);
+      } else {
+        const ex = ["--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.myelin", "--exclude-dir=dist", "--exclude-dir=build", "-I"];
+        const grep = grepPath();
+        if (!grep) return "grep error: no grep on this computer. Install ripgrep (rg) or Git.";
+        cmd = [grep, "-rE", ...ex, ...(a.ignore_case ? ["-i"] : []), ...(a.glob ? [`--include=${a.glob}`] : []), ...(mode === "files" ? ["-l"] : mode === "count" ? ["-c"] : ["-n", ...(a.context ? ["-C", String(Math.min(a.context, 10))] : [])]), a.pattern, dir];
+      }
+      const r = Bun.spawnSync(cmd, { cwd: env.cwd });
+      let lines = r.stdout.toString().replaceAll(slashed(env.cwd) + "/", "").split(/\r?\n/).filter(Boolean);
+      if (mode === "count") lines = lines.filter((l) => !/:0$/.test(l));
+      if (!lines.length) return r.exitCode === 2 ? `grep error: ${r.stderr.toString().slice(0, 300)}` : "No matches.";
+      // ripgrep searches in parallel: sort by file so that a cut is the same every time (context blocks keep their order)
+      const fileOf = (l: string) => (mode === "files" ? l : l.slice(0, Math.max(0, l.indexOf(":"))));
+      const oneFile = statSync(dir).isFile(); // then lines carry no file name
+      if (!oneFile && !(mode === "content" && a.context)) { const at = new Map(lines.map((l, i) => [l, i])); lines.sort((x, y) => { const p = fileOf(x), q = fileOf(y); return p < q ? -1 : p > q ? 1 : at.get(x)! - at.get(y)!; }); }
+      const more = lines.length - limit;
+      if (more <= 0) return lines.join("\n");
+      let rest = "";
+      if (!oneFile && mode === "content" && !a.context) {
+        const left = new Map<string, number>();
+        for (const l of lines.slice(limit)) left.set(fileOf(l), (left.get(fileOf(l)) ?? 0) + 1);
+        const names = [...left].map(([f, n]) => `${f} (${n})`);
+        rest = `\nNot shown: ${names.slice(0, 40).join(", ")}${names.length > 40 ? `, and ${names.length - 40} more files` : ""}`;
+      }
+      return `${lines.slice(0, limit).join("\n")}\n…${more} more lines (${lines.length} in all). Use a more specific pattern or path/glob/type; raise limit only if you need every line.${rest}`;
+    },
+  },
+  {
+    caps: ["read"], tags: ["files", "tree", "ls"],
+    spec: { name: "list_files", description: "List a directory like `ls` (depth 1 by default; depth up to 4). Respects .gitignore. Large directories are summarized. Use glob to find files by pattern across the repo.", parameters: obj({ path: { type: "string" }, depth: { type: "integer" } }) },
+    async run(a, env) {
+      const base = safePath(env, a.path ?? ".");
+      const depth = Math.min(Math.max(1, a.depth ?? 1), 4);
+      const ign = new Set([...env.ctx.config.index.ignore, ".git", ".myelin"]);
+      // git-aware: hide ignored files when inside a git repo.
+      const tracked = Bun.spawnSync(["git", "ls-files", "-co", "--exclude-standard", "--directory", "--", "."], { cwd: base });
+      const visible = tracked.exitCode === 0 ? new Set(tracked.stdout.toString().split("\n").filter(Boolean).map((p) => p.replace(/\/$/, "").split("/")[0])) : null;
+      const out: string[] = [];
+      const walk = (d: string, lvl: number, indent: string) => {
+        let ents = readdirSync(d, { withFileTypes: true }).filter((e) => !ign.has(e.name) && (lvl > 1 || !visible || visible.has(e.name)));
+        ents.sort((x, y) => Number(y.isDirectory()) - Number(x.isDirectory()) || x.name.localeCompare(y.name));
+        const shown = ents.slice(0, 60);
+        for (const e of shown) {
+          if (out.length >= 600) return;
+          const p = join(d, e.name);
+          if (e.isDirectory()) {
+            let n = 0; try { n = readdirSync(p).length; } catch {}
+            out.push(`${indent}${e.name}/  (${n})`);
+            if (lvl < depth) walk(p, lvl + 1, indent + "  ");
+          } else { let sz = 0; try { sz = statSync(p).size; } catch {} out.push(`${indent}${e.name}  ${sz < 1024 ? sz + "B" : sz < 1048576 ? (sz / 1024).toFixed(1) + "K" : (sz / 1048576).toFixed(1) + "M"}`); }
+        }
+        if (ents.length > shown.length) out.push(`${indent}… ${ents.length - shown.length} more entries`);
+      };
+      walk(base, 1, "");
+      return out.join("\n") || "(empty)";
+    },
+  },
+  {
+    caps: ["read"], tags: ["git", "diff", "review", "changes"],
+    spec: { name: "git_diff", description: "Show git diff of the workspace (staged + unstaged), or against a ref.", parameters: obj({ ref: { type: "string" } }) },
+    async run(a, env) {
+      const ref = String(a.ref || "HEAD");
+      if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]*$/.test(ref)) throw new Error("Invalid git ref");
+      const diff = Bun.spawnSync(["git", "diff", "--no-ext-diff", "--stat", "--patch", ref, "--"], { cwd: env.cwd, env: scrubbedEnv() });
+      if (diff.exitCode) throw new Error(diff.stderr.toString());
+      const added = Bun.spawnSync(["git", "ls-files", "--others", "--exclude-standard"], { cwd: env.cwd, env: scrubbedEnv() });
+      const paths = added.stdout.toString().trim();
+      return cap((diff.stdout.toString() + (paths ? "\nUntracked files (inspect with read_file):\n" + paths : "")) || "No changes.", 40_000);
+    },
+  },
+  {
+    caps: ["write"], tags: ["memory", "learn", "note"],
+    spec: {
+      name: "remember",
+      description: "Store a durable memory about this codebase or team (only verified, specific knowledge). When something you recalled is no longer true, store the new statement with replaces = the old note's number.",
+      parameters: obj({ kind: { type: "string", enum: MEMORY_KINDS }, text: { type: "string" }, files: { type: "array", items: { type: "string" } }, replaces: { type: "integer", description: "number of the note this one corrects" } }, ["kind", "text"]),
+    },
+    async run(a, env) {
+      const r = remember(env.ctx, { kind: a.kind, text: a.text, files: a.files, replaces: a.replaces, origin: `session:${env.sessionId}` });
+      return !r.created ? `Already known: #${r.id}.` : `Remembered #${r.id}.${a.replaces != null ? ` It replaces #${a.replaces}.` : r.similar ? ` A similar older note stays: #${r.similar.id} "${r.similar.text.slice(0, 160)}". The new one is shown first from now on; nothing more to do.` : ""}`;
+    },
+  },
+  {
+    caps: ["write"], tags: ["kanban", "jira", "board", "subtask", "plan", "delegate"],
+    spec: {
+      name: "task_create",
+      description: "Create a task card on the board (e.g. split work into subtasks for parallel agents).",
+      parameters: obj({ title: { type: "string" }, body: { type: "string" }, status: { type: "string", enum: ["backlog", "todo"] }, priority: { type: "integer" }, assignee: { type: "string" }, labels: { type: "array", items: { type: "string" } } }, ["title"]),
+    },
+    async run(a, env) {
+      const { createTask } = await import("./tasks");
+      const t = createTask(env.ctx, { ...a, parent_id: env.taskId ?? null, source: "agent" });
+      return `Created MY-${t.id}: ${t.title} [${t.status}]`;
+    },
+  },
+  {
+    caps: ["write"], tags: ["schedule", "recurring", "cron", "job", "routine", "every day", "weekly", "automate"],
+    spec: {
+      name: "job_schedule",
+      description: "Propose a recurring job (agent prompt, board card, or built-in loop). It is created PAUSED; a human enables it on the Jobs page. Schedules: 'every 30m', 'every weekday at 9am', 'mondays at 10:00', or 5-field cron.",
+      parameters: obj({ name: { type: "string" }, kind: { type: "string", enum: ["agent", "task", "study", "sync", "evolve", "reflect", "index"] }, schedule: { type: "string" }, prompt: { type: "string", description: "for kind=agent" }, role: { type: "string", enum: ["default", "planner", "coder", "reviewer"] }, title: { type: "string", description: "for kind=task" }, body: { type: "string" }, todo: { type: "boolean" } }, ["name", "kind", "schedule"]),
+    },
+    async run(a, env) {
+      const { createJob, describeCron } = await import("./jobs");
+      const spec = a.kind === "agent" ? { prompt: a.prompt, role: a.role } : a.kind === "task" ? { title: a.title, body: a.body, todo: !!a.todo } : {};
+      const j = createJob(env.ctx, { name: a.name, kind: a.kind, schedule: a.schedule, spec, createdBy: `agent:${env.role}` });
+      return `Proposed job #${j.id} "${j.name}" — ${describeCron(j.cron)}. It is paused until a human enables it on the Jobs page.`;
+    },
+  },
+  {
+    caps: ["write"], tags: ["kanban", "comment", "handoff", "collaborate"],
+    spec: { name: "task_comment", description: "Post to a task's thread (the shared blackboard between agents and humans).", parameters: obj({ task_id: { type: "integer" }, body: { type: "string" } }, ["body"]) },
+    async run(a, env) {
+      const { addComment } = await import("./tasks");
+      const id = a.task_id ?? env.taskId;
+      if (!id) throw new Error("task_id required");
+      addComment(env.ctx, id, env.role, a.body);
+      return `Commented on MY-${id}.`;
+    },
+  },
+  {
+    caps: ["read"], tags: ["kanban", "board", "status"],
+    spec: { name: "task_list", description: "List board tasks, optionally by status.", parameters: obj({ status: { type: "string" } }) },
+    async run(a, env) {
+      const { listTasks } = await import("./tasks");
+      return listTasks(env.ctx, a.status).map((t) => `MY-${t.id} [${t.status}] p${t.priority} ${t.title}`).join("\n") || "Empty.";
+    },
+  },
+  {
+    caps: ["read"], tags: ["skill", "playbook", "howto"],
+    spec: { name: "use_skill", description: "Load a skill playbook (markdown instructions) by name.", parameters: obj({ name: { type: "string" } }, ["name"]) },
+    async run(a, env) {
+      const { loadSkill } = await import("./forge");
+      return loadSkill(env.ctx, a.name);
+    },
+  },
+  {
+    caps: ["write"], tags: ["forge", "create tool", "automate", "script", "self-improve"],
+    spec: {
+      name: "forge_tool",
+      description:
+        "Create (or update) a reusable tool for future sessions. It is statically checked, run in a sandbox against your examples, and activated only if tests pass and policy/human approves.\n" +
+        "Contract: the script gets its args as JSON on stdin, as env vars ARG_<NAME> (e.g. ARG_DIRECTORY), and as positional $1 $2 … in `parameters` order; cwd is the repo root; print the result to stdout and exit 0.\n" +
+        "parameters must be a JSON schema: {\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"}}}.\n" +
+        "Example sh code: dir=\"${ARG_DIRECTORY:-.}\"; grep -rc TODO \"$dir\" | grep -v ':0$'\n" +
+        "Each example's expect_contains must be text the script really prints for those args — pick something you are sure of (e.g. a file name), not a guessed count.",
+      parameters: obj(
+        {
+          name: { type: "string", description: "snake_case" },
+          description: { type: "string" },
+          parameters: { type: "object", description: "JSON schema for args" },
+          capabilities: { type: "array", items: { type: "string", enum: ["read", "write", "exec", "net"] }, description: "Least privilege." },
+          language: { type: "string", enum: ["ts", "sh", "py"] },
+          code: { type: "string" },
+          examples: { type: "array", items: { type: "object", properties: { args: { type: "object" }, expect_contains: { type: "string" } }, required: ["args", "expect_contains"] } },
+        },
+        ["name", "description", "parameters", "capabilities", "language", "code", "examples"],
+      ),
+    },
+    async run(a, env) {
+      const { forgeTool } = await import("./forge");
+      const r = await forgeTool(env.ctx, { ...a, author: `${env.role}:session:${env.sessionId}` });
+      if (r.status === "active") env.active.add(r.name); // callable from the next step on
+      return JSON.stringify(r, null, 2);
+    },
+  },
+  {
+    core: true, caps: ["write"], tags: ["notify", "insight", "tell user", "alert", "proactive", "surface"],
+    spec: {
+      name: "ui_notify",
+      description: "Proactively tell the human something worth knowing NOW, outside the chat: a risk you found, something broken outside your task, a decision they must make, or a valuable finding. Shows in the dashboard's Insights feed and goes to their notification channels (risk/decision are urgent). Not for routine progress or your final answer. Max 3 per session; duplicates within a day are dropped.",
+      parameters: obj({
+        title: { type: "string", description: "≤ 80 chars, specific (e.g. 'payments webhook has no signature check')" },
+        body: { type: "string", description: "1-4 sentences: what, where (path:line), why it matters, suggested next step" },
+        level: { type: "string", enum: ["finding", "tip", "risk", "decision"] },
+        files: { type: "array", items: { type: "string" } },
+      }, ["title", "body", "level"]),
+    },
+    async run(a, env) {
+      const db = openDb(env.ctx);
+      const title = String(a.title ?? "").trim().slice(0, 100);
+      if (!title) return "Error: title required";
+      const mine = (db.query("SELECT COUNT(*) n FROM events WHERE type='insight' AND json_extract(data,'$.sessionId')=?").get(env.sessionId ?? -1) as any).n;
+      if (mine >= 3) return "Not sent: you already surfaced 3 insights this session. Put anything else in your final answer.";
+      const dup = db.query("SELECT 1 FROM events WHERE type='insight' AND lower(json_extract(data,'$.title'))=lower(?) AND created_at > unixepoch()-86400").get(title);
+      if (dup) return "Not sent: the same insight was surfaced in the last 24h.";
+      const level = ["finding", "tip", "risk", "decision"].includes(a.level) ? a.level : "finding";
+      emit(db, "insight", { title, body: String(a.body ?? "").slice(0, 1200), level, files: a.files ?? [], sessionId: env.sessionId, taskId: env.taskId, role: env.role });
+      return `Surfaced to the human (${level}).`;
+    },
+  },
+  {
+    caps: ["write"], tags: ["forge", "skill", "playbook", "document procedure", "self-improve"],
+    spec: {
+      name: "forge_skill",
+      description: "Save a reusable skill: a markdown playbook for a recurring multi-step procedure in this codebase.",
+      parameters: obj({ name: { type: "string" }, description: { type: "string" }, body: { type: "string" } }, ["name", "description", "body"]),
+    },
+    async run(a, env) {
+      const { proposeSkill } = await import("./forge");
+      return JSON.stringify(proposeSkill(env.ctx, { ...a, author: `${env.role}:session:${env.sessionId}` }));
+    },
+  },
+  {
+    caps: ["write"], tags: ["dashboard", "ui", "panel", "chart", "visualize", "report", "theme"],
+    spec: {
+      name: "ui_update",
+      description:
+        "Change Myelin's own dashboard (on user request, or proactively when a view would clearly help). Prefer declarative kinds — they render with the dashboard's own polished components:\n" +
+        "- stat{source|sql|rows, field, label?, format?: number|percent|ms|tokens|currency, deltaField?, sparkSource?}\n" +
+        "- chart{source|sql|rows, type: bar|line|area|donut, label?:'label', value?:'value', format?}\n" +
+        "- table{source|sql|rows, columns?:[{key,label,format?:number|percent|ms|date|badge}]}\n" +
+        "- markdown{md}  · theme{accent:#hex, density:compact|comfortable}\n" +
+        "- html{html}: sandboxed iframe, needs human approval. The design kit is injected: use classes card, grid grid-2/3/4, row, stat(.label/.value), delta up|down, badge ok|warn|bad|info, table.table, progress>i, bar-list, kv, muted, mono and CSS vars (--accent, --text-2, --border…). No external assets, no network. Keep it clean: no emojis as decoration, no gradients, aligned numbers.\n" +
+        "Named sources: tasks_by_status, memories_by_kind, sessions_per_day, tokens_per_day, tool_success, docs_by_kind, pending_approvals, recent_failures. sql = read-only SELECT over tasks, memories, sessions, tool_runs, docs, approvals, spans.",
+      parameters: obj(
+        {
+          action: { type: "string", enum: ["upsert", "remove"] },
+          id: { type: "string", description: "kebab-case panel id" },
+          title: { type: "string" },
+          kind: { type: "string", enum: ["markdown", "stat", "table", "chart", "html", "theme"] },
+          spec: { type: "object" },
+          position: { type: "integer" },
+        },
+        ["action", "id"],
+      ),
+    },
+    async run(a, env) {
+      const { upsertPanel, removePanel } = await import("./ui");
+      if (a.action === "remove") { removePanel(env.ctx, a.id); return `Removed panel ${a.id}.`; }
+      const r = upsertPanel(env.ctx, { id: a.id, title: a.title ?? a.id, kind: a.kind, spec: a.spec, position: a.position }, `${env.role}:session:${env.sessionId}`);
+      return `Panel ${r.id} is ${r.status}. It is live on the dashboard.`;
+    },
+  },
+];
+
+/** All tools: built-ins + active forged tools. */
+export async function allTools(ctx: Ctx): Promise<Map<string, Tool>> {
+  const { forgedTools } = await import("./forge");
+  const m = new Map<string, Tool>();
+  for (const t of BUILTIN) m.set(t.spec.name, t);
+  const { CODE_TOOLS } = await import("./codetools");
+  for (const t of CODE_TOOLS) m.set(t.spec.name, t);
+  const { GUIDE_TOOL } = await import("./agentsmd");
+  m.set(GUIDE_TOOL.spec.name, GUIDE_TOOL);
+  for (const t of forgedTools(ctx)) if (!m.has(t.spec.name)) m.set(t.spec.name, t);
+  const { mcpTools } = await import("./mcpclient");
+  for (const t of mcpTools(ctx)) if (!m.has(t.spec.name)) m.set(t.spec.name, t);
+  if (ctx.config.computer.enabled) {
+    const { computerTools } = await import("./computer");
+    for (const t of computerTools(ctx.config.computer.allowApps)) m.set(t.spec.name, t);
+  }
+  for (const n of ctx.config.agent.disabledTools ?? []) m.delete(n);
+  return m;
+}
+
+export function readonlyFilter(t: Tool) {
+  return t.caps.every((c) => c === "read");
+}
+
+export { terms };

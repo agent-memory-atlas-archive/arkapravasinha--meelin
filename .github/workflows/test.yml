@@ -1,0 +1,39 @@
+name: test
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc -p .
+      - run: bun test
+      - name: Install the package as a user would
+        if: always()
+        shell: bash
+        run: |
+          npm pack
+          npm install -g ./meelin-*.tgz
+          mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && git init -q
+          echo 'export function hello() { return 1 }' > a.ts
+          meelin --version
+          myelin index
+          myelin search hello | grep a.ts
+      - name: Same in PowerShell, with the installer script too
+        if: always() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          meelin --version; if ($LASTEXITCODE) { exit 1 }
+          $env:MYELIN_SRC = $PWD.Path; $env:MYELIN_INSTALL_DIR = "$env:RUNNER_TEMP\installed"
+          .\install.ps1
+          & "$env:RUNNER_TEMP\installed\bin\myelin.cmd" --version; if ($LASTEXITCODE) { exit 1 }

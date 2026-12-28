@@ -1,0 +1,690 @@
+#!/usr/bin/env bun
+import { createInterface } from "node:readline/promises";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { loadCtx, reloadCtx, globalDir, writeDefaultConfig, type Ctx, type Role } from "./config";
+import { ROLES, unknownProviders, validateConfig } from "./configapi";
+import { openDb, kvGet, kvSet } from "./db";
+import { indexCode } from "./indexer";
+import { search, formatHits } from "./search";
+import { runAgent, type AgUiEvent } from "./agent";
+import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
+import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
+import { drain } from "./orchestrator";
+import { listApprovals, resolveApproval } from "./approvals";
+import { listForged, setToolStatus, rollbackTool, listSkills } from "./forge";
+import { PRESETS, detectProviders } from "./presets";
+import { listModels, parseRef, pingModel, providerConfig } from "./providers";
+import { syncAll } from "./connectors";
+import { studyTick, studyAll } from "./study";
+import { evolve } from "./evolve";
+import { sessionTrace, trajectoryStats, analyzeTrajectories } from "./trace";
+import { runSuite } from "./eval";
+import { sandboxAvailable } from "./forge";
+import { WINDOWS, gitBash } from "./platform";
+
+import pkg from "../package.json";
+const VERSION = pkg.version;
+const c = {
+  b: (s: string) => `\x1b[1m${s}\x1b[0m`, d: (s: string) => `\x1b[2m${s}\x1b[0m`, g: (s: string) => `\x1b[32m${s}\x1b[0m`,
+  y: (s: string) => `\x1b[33m${s}\x1b[0m`, r: (s: string) => `\x1b[31m${s}\x1b[0m`, m: (s: string) => `\x1b[35m${s}\x1b[0m`, cy: (s: string) => `\x1b[36m${s}\x1b[0m`,
+};
+
+const HELP = `${c.b("myelin")} ${VERSION} — fast, open, self-improving coding harness
+
+${c.b("Start")}
+  myelin setup                    interactive: connect model providers, index, notifications
+  myelin doctor                   check runtime, providers, sandbox, git, connectors
+  myelin serve [--port N]         dashboard for this workspace + workers + background learning (AG-UI at /agui)
+  myelin serve --global           one dashboard for every workspace (switcher; each keeps its own board/brain/jobs)
+
+${c.b("Workspaces & brains")}
+  myelin workspace [list|add <path>|rm <name>|rename <name> <new>]
+  myelin brain                    where this brain lives + connected brains
+  myelin brain move global|workspace   keep learning outside the repo (or back)
+  myelin brain connect <ws|@team> [--global]   search another brain read-only (or a shared @brain)
+  myelin brain new @team          create a shared brain · memory share <id> @team|global
+  myelin brain search <query>     search this + global + connected brains
+
+${c.b("Work")}
+  myelin                          interactive chat in this repo (alias: chat)
+  myelin run "<prompt>" [--role coder|planner|reviewer]
+  myelin task add "<title>" [--body ..] [--todo]     task ls [status]   task show <id>   task move <id> <status>
+  myelin work [--concurrency N]   process todo tasks now (planner → coder → reviewer)
+  myelin approvals | approve <id> [note] | deny <id> [note]
+
+${c.b("Brain")}
+  myelin index                    incremental code index        myelin search "<query>"
+  myelin graph callers <fn>       who calls it (also: callees, impact, deps, defs, unused <path>)
+  myelin recall "<query>"         myelin memory ls|add <kind> <text>|forget <id>|export
+  myelin sync [jira|email|meetings]   myelin study [--all]   myelin reflect   myelin evolve
+
+${c.b("Self-improvement")}
+  myelin forge ls|approve <tool>|reject <tool>|rollback <tool>     myelin skills
+  myelin trace <sessionId> | trace stats     myelin tune show|reset
+  myelin eval [--repeat N] [--only id] [--suite file.json]
+
+${c.b("Providers")}
+  myelin providers [list]         presets + detected
+  myelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD]
+  myelin providers rm <name>                  providers are saved for you (all workspaces); --workspace for this repo only
+  myelin providers test [provider/model]      myelin models <provider>
+  myelin use <provider/model>                 switch every role · use <role> <provider/model> for one · use embedder off
+  (in chat: /model <provider/model> switches this conversation)
+
+${c.b("Integrations")}
+  myelin mcp                      MCP server on stdio (claude mcp add myelin -- myelin mcp)
+  myelin mcp list|test|enable|disable|rm|login|logout <name>     MCP servers your agents can use
+  myelin mcp add <name> --url URL [--oauth|--bearer-env VAR]     or: mcp add <name> -- <command> [args]
+  myelin mcp import [--apply]     bring servers over from Claude Code, Cursor, VS Code, Codex, … (preview first)
+  myelin notify test
+`;
+
+function flags(argv: string[]) {
+  const pos: string[] = [], f: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) {
+      const [k, v] = a.slice(2).split("=");
+      if (v != null) f[k] = v;
+      else if (argv[i + 1] && !argv[i + 1].startsWith("--")) f[k] = argv[++i];
+      else f[k] = true;
+    } else pos.push(a);
+  }
+  return { pos, f };
+}
+
+/** Edit one config layer in place (only the keys touched), refusing anything the dashboard would refuse. */
+function saveConfig(ctx: Ctx, mutate: (cfg: any) => void, scope: "workspace" | "global" = "workspace") {
+  const file = scope === "global" ? join(globalDir(), "config.json") : writeDefaultConfig(ctx);
+  const cfg = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  cfg.models ??= {}; cfg.providers ??= {};
+  mutate(cfg);
+  const { trust, ...settings } = cfg;
+  const errors = [...validateConfig(settings), ...unknownProviders(ctx.config, { models: cfg.models, providers: { ...ctx.config.providers, ...cfg.providers } })];
+  if (errors.length) throw new Error(errors.join("; "));
+  for (const k of ["models", "providers"]) if (!Object.keys(cfg[k]).length) delete cfg[k];
+  writeFileSync(file, JSON.stringify(cfg, null, 2), scope === "global" ? { mode: 0o600 } : undefined);
+  reloadCtx(ctx);
+  const ignored = scope === "workspace" ? ctx.layers?.ignored ?? [] : [];
+  if (ignored.length) console.log(c.y(`! ignored because this workspace is not trusted: ${ignored.join(", ")} (run: myelin trust)`));
+}
+
+const CHAT_ROLES = ROLES.filter((r) => r !== "embedder");
+const showModels = (ctx: Ctx) => ROLES.map((r) => `${r.padEnd(10)} ${ctx.config.models[r] || c.d(r === "embedder" ? "off (keyword search only)" : `same as default`)}`).join("\n");
+
+async function confirmTty(q: string): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const a = await rl.question(`\n${c.y("⚠ approval")} ${q}\n  allow? [y/N] `);
+  rl.close();
+  return /^y(es)?$/i.test(a.trim());
+}
+
+function printer() {
+  return (e: AgUiEvent) => {
+    if (e.type === "TEXT_MESSAGE_CONTENT") process.stdout.write(`\n${e.delta}\n`);
+    else if (e.type === "TOOL_CALL_START") process.stdout.write(c.d(`  ↳ ${e.toolCallName} `));
+    else if (e.type === "TOOL_CALL_ARGS") process.stdout.write(c.d(`${String(e.delta).slice(0, 110)}\n`));
+    else if (e.type === "TOOL_CALL_RESULT" && String(e.content).startsWith("Error")) process.stdout.write(c.r(`    ${String(e.content).slice(0, 200)}\n`));
+    else if (e.type === "CUSTOM" && e.name === "approval_requested") process.stdout.write(c.y(`  ⏸ waiting for approval #${e.value.approvalId} (dashboard or: myelin approve ${e.value.approvalId})\n`));
+    else if (e.type === "CUSTOM" && e.name === "subagent" && !e.value.detail) process.stdout.write(c.d(`    ${{ running: "▸", done: "✓", failed: "✗" }[e.value.state as string]} helper ${e.value.n}/${e.value.total} ${e.value.title}\n`));
+    else if (e.type === "CUSTOM" && e.name === "loop_guard") process.stdout.write(c.m(`  ⟲ ${e.value.nudge}\n`));
+    else if (e.type === "RUN_ERROR") process.stdout.write(c.r(`\nerror: ${e.message}\n`));
+  };
+}
+
+async function chatRepl(ctx: Ctx, role: string) {
+  console.log(`${c.b("myelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · /exit /clear /role <r> /model [provider/model]`)}`);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let history: any[] = [];
+  while (true) {
+    const q = (await rl.question(c.cy("\n› "))).trim();
+    if (!q) continue;
+    if (q === "/exit" || q === "/quit") break;
+    if (q === "/clear") { history = []; console.log(c.d("cleared")); continue; }
+    if (q.startsWith("/role ")) {
+      const r = q.slice(6).trim();
+      if ((CHAT_ROLES as string[]).includes(r)) role = r; else console.log(c.r(`roles: ${CHAT_ROLES.join(", ")}`));
+      console.log(c.d(`role: ${role}`)); continue;
+    }
+    if (q === "/model" || q.startsWith("/model ")) {
+      // This chat only; the conversation carries over to the new model. `myelin use` makes it permanent.
+      const ref = q.slice(6).trim();
+      try { if (ref) { parseRef(ctx, ref); ctx.config.models[role as Role] = ref; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); }
+      catch (e: any) { console.log(c.r(e.message)); }
+      continue;
+    }
+    rl.pause();
+    const r = await runAgent(ctx, { prompt: q, role: role as any, history, onEvent: printer(), ask: confirmTty });
+    rl.resume();
+    history = r.messages.slice(1).filter((m) => m.role !== "system");
+    reflectPending(ctx).catch(() => {});
+  }
+  rl.close();
+}
+
+/* ------------------------------------------------------------------ setup wizard */
+async function setup(ctx: Ctx) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = async (q: string, d = "") => ((await rl.question(`${q}${d ? c.d(` [${d}]`) : ""}: `)).trim() || d);
+  console.log(`\n${c.b("⚡ Myelin setup")} ${c.d(ctx.root)}\n`);
+  writeDefaultConfig(ctx);
+  console.log(c.d("Detecting providers (env keys, local servers)…"));
+  const found = await detectProviders();
+  for (const f of found) console.log(`  ${c.g("✓")} ${f.name.padEnd(14)} ${c.d(f.reason)}`);
+  if (!found.length) console.log(`  ${c.y("none detected")} — set e.g. ANTHROPIC_API_KEY / OPENAI_API_KEY, or run Ollama / OmniRoute.`);
+  console.log(`\nPresets: ${Object.keys(PRESETS).join(", ")}  (any OpenAI/Anthropic-compatible URL works too)\n`);
+  const prov = await ask("Primary provider", found[0]?.name ?? "anthropic");
+  const preset = PRESETS[prov];
+  let models: string[] = [];
+  try { models = await listModels(ctx, prov); } catch {}
+  if (models.length) console.log(c.d(`  available: ${models.slice(0, 15).join(", ")}${models.length > 15 ? " …" : ""}`));
+  const def = await ask("Default model", preset?.suggest?.default ?? models[0] ?? "");
+  const planner = await ask("Planner model (smartest)", preset?.suggest?.planner ?? def);
+  const coder = await ask("Coder model", preset?.suggest?.coder ?? def);
+  const reviewer = await ask("Reviewer model (another vendor reduces blind spots)", preset?.suggest?.reviewer ?? def);
+  const reflector = await ask("Reflector model (cheap, fast)", preset?.suggest?.reflector ?? def);
+  const embedder = await ask("Embedding model (optional: provider/model, blank = BM25 only)", found.some((f) => f.name === "ollama") ? "ollama/nomic-embed-text" : "");
+  const q = (m: string) => (m.includes("/") && PRESETS[m.split("/")[0]] ? m : `${prov}/${m}`);
+  const approval = await ask("Approval mode: auto (policy rules still ask) | ask (every write) | readonly", "auto");
+  const ntfy = await ask("Phone push via ntfy topic (blank to skip)", "");
+  const slack = await ask("Slack/Discord/Teams webhook URL env var name (blank to skip)", "");
+  const ext = /^y/i.test(await ask("Study Claude Code / Codex chat histories for this repo to learn from past mistakes? (y/N)", "n"));
+  const computer = /^y/i.test(await ask("Enable computer control (screenshots, clicks; every action asks)? (y/N)", "n"));
+  rl.close();
+  saveConfig(ctx, (cfg) => {
+    cfg.models = { default: q(def), planner: q(planner), coder: q(coder), reviewer: q(reviewer), reflector: q(reflector), ...(embedder ? { embedder: q(embedder) } : {}) };
+    cfg.approval = approval;
+    cfg.notifications = { desktop: true, ...(ntfy ? { ntfy: { topic: ntfy } } : {}), ...(slack ? { webhooks: [{ url: `\${${slack}}` }] } : {}) };
+    cfg.study = { ...cfg.study, externalHistories: ext };
+    cfg.computer = { ...cfg.computer, enabled: computer };
+  });
+  const ctx2 = loadCtx(ctx.root);
+  console.log(`\n${c.d("Testing default model…")}`);
+  const p = await pingModel(ctx2, ctx2.config.models.default!);
+  console.log(p.ok ? `  ${c.g("✓")} ${ctx2.config.models.default} replied in ${p.ms}ms` : `  ${c.r("✗")} ${p.error}`);
+  console.log(c.d("Indexing…"));
+  const st = await indexCode(ctx2);
+  console.log(`  ${c.g("✓")} ${st.scanned} files, ${st.chunks} chunks in ${st.ms}ms`);
+  console.log(`\n${c.b("Next:")}\n  myelin            ${c.d("# chat")}\n  myelin serve      ${c.d("# dashboard + agents")}\n  claude mcp add myelin -- myelin mcp   ${c.d("# share the brain with Claude Code")}\n`);
+}
+
+/* ------------------------------------------------------------------ doctor */
+async function doctor(ctx: Ctx) {
+  const ok = (b: boolean, label: string, hint = "") => console.log(`  ${b ? c.g("✓") : c.r("✗")} ${label}${!b && hint ? c.d(`  → ${hint}`) : ""}`);
+  console.log(c.b("\nRuntime"));
+  ok(true, `bun ${Bun.version}`);
+  ok(!!Bun.which("git"), "git", "install git");
+  if (WINDOWS) ok(!!gitBash(), "Git Bash for shell commands", "winget install Git.Git (without it PowerShell is used)");
+  ok(!!Bun.which("rg"), "ripgrep (faster grep)", WINDOWS ? "winget install BurntSushi.ripgrep.MSVC" : "brew install ripgrep");
+  ok(!!sandboxAvailable(), `OS sandbox for forged tools (${sandboxAvailable() ?? "none"})`, WINDOWS ? "not available on Windows: agents cannot build their own tools there" : "Linux: install bubblewrap (bwrap)");
+  console.log(c.b("\nWorkspace"));
+  ok(existsSync(join(ctx.root, ".git")), `git repo at ${ctx.root}`, "worktree isolation needs git");
+  const db = openDb(ctx);
+  const n = (db.query("SELECT COUNT(*) n FROM docs WHERE kind='code'").get() as any).n;
+  ok(n > 0, `index: ${n} code chunks`, "myelin index");
+  console.log(c.b("\nModels"));
+  const roles = Object.entries(ctx.config.models);
+  const seen = new Map<string, Promise<any>>();
+  for (const [role, ref] of roles) {
+    if (role === "embedder" || !ref) continue;
+    if (!seen.has(ref)) seen.set(ref, pingModel(ctx, ref));
+  }
+  for (const [role, ref] of roles) {
+    if (role === "embedder" || !ref) continue;
+    const p = await seen.get(ref)!;
+    ok(p.ok, `${role.padEnd(9)} ${ref} ${p.ok ? c.d(`${p.ms}ms`) : ""}`, p.error?.slice(0, 140));
+  }
+  console.log(c.b("\nConnectors"));
+  const cc = ctx.config.connectors;
+  if (cc.jira) ok(!!(process.env[cc.jira.emailEnv] && process.env[cc.jira.tokenEnv]), `jira ${cc.jira.baseUrl}`, `set $${cc.jira.emailEnv} $${cc.jira.tokenEnv}`);
+  if (cc.email) ok(existsSync(join(ctx.root, cc.email.dir)) || existsSync(cc.email.dir), `email dir ${cc.email.dir}`);
+  if (cc.meetings) ok(existsSync(join(ctx.root, cc.meetings.dir)) || existsSync(cc.meetings.dir), `meetings dir ${cc.meetings.dir}`);
+  if (!cc.jira && !cc.email && !cc.meetings) console.log(c.d("  none configured (see README: Connectors)"));
+  console.log(c.b("\nSafety"));
+  console.log(c.d(`  approval=${ctx.config.approval} · ask rules=${ctx.config.permissions.ask.length} · computer=${ctx.config.computer.enabled ? "on" : "off"} · html panels need approval`));
+}
+
+/* ------------------------------------------------------------------ main */
+async function main() {
+  const [cmd = "chat", ...rest] = process.argv.slice(2);
+  const { pos, f } = flags(rest);
+  if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP);
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") return console.log(VERSION);
+  const ctx = loadCtx();
+  const WS = await import("./workspaces");
+  WS.registerWorkspace(ctx.root); // every repo you use Myelin in is known to the global dashboard and brain connections
+
+  switch (cmd) {
+    case "init": case "setup": return setup(ctx);
+    case "doctor": return doctor(ctx);
+    case "chat": return chatRepl(ctx, String(f.role ?? "default"));
+    case "run": {
+      const r = await runAgent(ctx, { prompt: pos.join(" "), role: (f.role as any) ?? "default", onEvent: printer(), ask: confirmTty });
+      await reflectPending(ctx).catch(() => {});
+      process.exitCode = r.status === "error" ? 1 : 0;
+      return;
+    }
+    case "index": { const s = await indexCode(ctx); return console.log(`${s.scanned} files scanned, ${s.changed} changed, ${s.removed} removed, ${s.chunks} chunks · ${s.ms}ms` + (s.embedError ? c.y(`\n! embeddings skipped (keyword search still works): ${s.embedError}`) : "") + (s.graph ? `\ncode graph: ${s.graph.files} files (${s.graph.parsed} re-parsed), ${s.graph.ms}ms` : "")); }
+    case "graph": {
+      const { graphQuery } = await import("./codegraph");
+      const ops = ["callers", "callees", "impact", "deps", "defs", "unused"];
+      const [op, ...rest] = pos;
+      if (!ops.includes(op) || !rest.length) return console.log(`usage: myelin graph <${ops.join("|")}> <symbol|path> [--depth 10] [--guesses]\n  symbol: name, Class.method, path:name or path:line`);
+      return console.log(graphQuery(ctx, op as any, rest.join(" "), { depth: f.depth ? +f.depth : undefined, guesses: !!f.guesses, limit: f.limit ? +f.limit : 60 }));
+    }
+    case "search": {
+      const t0 = performance.now();
+      const hits = await search(ctx, pos.join(" "), { k: Number(f.k ?? 10), kinds: f.kinds ? String(f.kinds).split(",") : undefined });
+      console.log(formatHits(hits));
+      return console.log(c.d(`\n${hits.length} hits · ${(performance.now() - t0).toFixed(1)}ms`));
+    }
+    case "recall": return console.log(formatMemories((await import("./brain")).searchBrains(ctx, pos.join(" "), 12)) || "No memories.");
+    case "memory": {
+      const [sub, ...a] = pos;
+      if (sub === "add") { const r = remember(ctx, { kind: a[0] as any, text: a.slice(1).join(" "), title: f.title as string | undefined }); return console.log(r.created ? `#${r.id}` : `reinforced #${r.id}`); }
+      if (sub === "forget") { forget(ctx, +a[0]); return console.log("forgotten"); }
+      if (sub === "export") { exportMemoryMd(ctx); return console.log(join(ctx.dir, "MEMORY.md")); }
+      if (sub === "share") { const r = (await import("./brain")).shareMemory(ctx, +a[0], a[1] ?? "global"); return console.log(`${r.created ? "shared" : "reinforced"} → ${r.brain} #${r.id}`); }
+      if (sub === "promote") { const B = await import("./brain"); const r = B.promoteMemory(ctx, +a[0]); return console.log(`${r.created ? "promoted" : "reinforced"} → global #${r.id}`); }
+      if (f.global || sub === "global") return console.log((await import("./brain")).listGlobalMemories(ctx, 100).map((m) => `g${m.id} ${c.d(m.kind.padEnd(10))} ×${m.strength.toFixed(1)} ${m.text.slice(0, 110)} ${c.d(m.origin ?? "")}`).join("\n") || "global brain is empty");
+      return console.log(listMemories(ctx, 100).map((m) => `#${m.id} ${c.d(m.kind.padEnd(10))} ×${m.strength.toFixed(1)} ${m.title ? c.b(m.title) + " " : ""}${m.text.slice(0, 120)}`).join("\n") || "empty");
+    }
+    case "task": {
+      const [sub, ...a] = pos;
+      if (sub === "add") { const t = createTask(ctx, { title: a.join(" "), body: String(f.body ?? ""), status: f.todo ? "todo" : "backlog", priority: f.p ? +f.p : 2 }); return console.log(`MY-${t.id} [${t.status}] ${t.title}`); }
+      if (sub === "show") { const t = getTask(ctx, +a[0]); if (!t) return console.log("not found"); console.log(`${c.b(`MY-${t.id}`)} [${t.status}] ${t.title}\n${t.body}\n`); for (const cm of listComments(ctx, t.id)) console.log(`${c.cy(cm.author)}: ${cm.body}\n`); return; }
+      if (sub === "move") { const t = updateTask(ctx, +a[0], { status: a[1] as any, locked_by: null }, "cli"); return console.log(`MY-${t.id} → ${t.status}`); }
+      return console.log(listTasks(ctx, a[0] ?? (sub && sub !== "ls" ? sub : undefined)).map((t) => `MY-${String(t.id).padEnd(4)} ${t.status.padEnd(11)} P${t.priority} ${t.title}`).join("\n") || "empty board");
+    }
+    case "work": { await drain(ctx, f.concurrency ? +f.concurrency : undefined); return console.log("queue drained"); }
+    case "approvals": return console.log(listApprovals(ctx, "pending").map((a) => `#${a.id} ${a.tool} ${c.d(a.reason ?? "")}\n   ${a.args.slice(0, 200)}`).join("\n") || "nothing pending");
+    case "approve": case "deny": resolveApproval(ctx, +pos[0], cmd === "approve", "cli", pos.slice(1).join(" ") || undefined); return console.log(`${cmd}d #${pos[0]}`);
+    case "serve": {
+      const { startServer } = await import("./server");
+      // local (default): this workspace only. --global: one dashboard for every registered workspace, with a switcher;
+      // each workspace keeps its own board, brain, jobs and notifications.
+      const global = !!(f.global || f.all);
+      await indexCode(ctx).catch(() => {});
+      const s = startServer(ctx, { port: f.port ? +f.port : undefined, host: f.host as string | undefined, workers: !f["no-workers"], global });
+      const n = global ? WS.listWorkspaces().filter((w) => !w.missing).length : 1;
+      console.log(`${c.b("⚡ Myelin")} ${global ? `global dashboard · ${n} workspaces` : "dashboard"} ${c.cy(s.url)}\n${c.d(`AG-UI: POST ${s.url.split("?")[0]}agui · workers: ${ctx.config.workers.concurrency} · Ctrl+C to stop`)}`);
+      if (!f["no-open"]) Bun.spawn([...(process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler"] : ["xdg-open"]), s.url], { stdout: "ignore", stderr: "ignore" });
+      process.on("SIGINT", () => { s.stop(); process.exit(0); });
+      return new Promise(() => {});
+    }
+    case "workspace": case "workspaces": case "ws": {
+      const [sub, ...a] = pos;
+      if (sub === "add") { const w = WS.registerWorkspace(a[0] ?? ".", f.name as string | undefined); return console.log(`added ${c.b(w.name)} ${c.d(w.root)}`); }
+      if (sub === "rm" || sub === "remove") { WS.removeWorkspace(a[0]); return console.log(`removed ${a[0]} from the registry (files untouched)`); }
+      if (sub === "rename") { const w = WS.findWorkspace(a[0]); if (!w) throw new Error("unknown workspace"); WS.registerWorkspace(w.root, a[1]); return console.log(`renamed → ${a[1]}`); }
+      return console.log(WS.listWorkspaces().map((w) => `${w.root === ctx.root ? c.g("●") : " "} ${c.b(w.name.padEnd(22))} ${c.d(w.id)} ${w.root}${w.missing ? c.y(" (missing)") : ""}`).join("\n") || "no workspaces yet");
+    }
+    case "brain": {
+      const [sub, ...a] = pos;
+      const B = await import("./brain");
+      const { brainPath } = await import("./db");
+      const scope = f.global ? "global" : "workspace";
+      if (sub === "move") { const r = await WS.moveBrain(ctx, a[0] === "global" ? "global" : "workspace"); return console.log(r.moved ? `brain moved\n  from ${r.from}\n  to   ${r.to}\n${c.d("(old file kept as *.moved-<ts>)")}` : `brain already at ${r.to}`); }
+      if (sub === "connect" || sub === "disconnect") {
+        if (!a[0]) throw new Error("usage: myelin brain connect <workspace|@shared> [--global]");
+        const r = await WS.setBrainConnection(ctx, a[0], sub === "connect", scope);
+        if (r.ignored?.includes("brain.connect")) console.log(c.y(`this workspace is not trusted, so its brain.connect is ignored — run \`myelin trust\` or use --global`));
+        return console.log(`connected brains (${scope}): ${r.connect.join(", ") || "none"}`);
+      }
+      if (sub === "new") { if (!a[0]?.startsWith("@")) throw new Error("shared brain names start with @, e.g. @team-web"); const { openDb } = await import("./db"); openDb(B.sharedBrainCtx(ctx, a[0])); return console.log(`created shared brain ${a[0]} — connect with: myelin brain connect ${a[0]}`); }
+      if (sub === "search") return console.log(B.formatMemories(B.searchBrains(ctx, a.join(" "), 15)) || "nothing found");
+      if (sub === "show") return console.log(B.listBrainMemories(ctx, a[0], 100).map((m) => `${m.id} ${c.d(m.kind.padEnd(10))} ${m.text.slice(0, 110)}`).join("\n") || "empty");
+      // status
+      console.log(`${c.b("This workspace")} ${c.d(`(brain.home=${ctx.config.brain.home})`)}\n  ${brainPath(ctx)}`);
+      console.log(`${c.b("Connected")} ${c.d(`(searchAlways=${ctx.config.brain.searchAlways})`)}`);
+      for (const r of B.connectedBrains(ctx)) console.log(`  ${r.label.padEnd(22)} ${c.d(r.writable ? "read/write" : "read-only")} ${c.d(r.path)}`);
+      const shared = B.listSharedBrains(ctx); if (shared.length) console.log(`${c.b("Shared brains")} ${shared.join(", ")}`);
+      return;
+    }
+    case "sync": return console.log(JSON.stringify(await syncAll(ctx, pos[0]), null, 2));
+    case "agents": {
+      const A = await import("./agentsmd"), [sub = "status", id, ...words] = pos;
+      const mark: Record<string, string> = { create: c.y("missing"), update: c.y("out of date"), current: c.g("current"), edited: c.y("facts edited by hand, not updated"), unmanaged: c.d("yours, not maintained by Myelin"), orphan: c.y("its folder is gone, delete it if unused") };
+      const wrote = (r: { written: string[]; skipped: { path: string; why: string }[] }) => { for (const w of r.written) console.log(`${c.g("✓")} ${w}`); for (const x of r.skipped) console.log(`${c.y("!")} ${x.path}: ${x.why}`); if (!r.written.length && !r.skipped.length) console.log("Nothing to change."); };
+      if (sub === "status" || sub === "check") {
+        const s = A.guideStatus(ctx);
+        if (!s.exists) { console.log("No AGENTS.md yet. Create it with `myelin agents init`."); if (sub === "check") process.exitCode = 1; return; }
+        for (const g of s.files) console.log(`${g.path.padEnd(40)} ${mark[g.state]}`);
+        for (const x of s.stale) console.log(`${c.y("!")} ${x.path} mentions ${x.ref}: ${x.why}`);
+        for (const p of s.proposals) console.log(`${c.b(`#${p.id}`)} ${p.kind === "rule" ? "rule" : `describe ${p.dir}/`}: ${p.text} ${c.d(`(${p.source})`)}`);
+        if (s.proposals.length) console.log(c.d("myelin agents accept <id> [better wording] · myelin agents dismiss <id>"));
+        if (sub === "check" && (s.stale.length || s.files.some((g) => g.state === "update" || g.state === "create"))) process.exitCode = 1;
+        return;
+      }
+      if (sub === "init") {
+        let w: import("./agentsmd").Words | undefined;
+        if (!f["no-model"]) { console.log(c.d("describing the folders…")); try { w = await A.describeRepo(ctx); } catch (e: any) { console.log(c.y(`! no descriptions: ${e.message}`)); } }
+        const plan = A.planGuides(ctx, { create: true, references: f["no-references"] ? false : undefined, words: w });
+        const open = plan.filter((g) => g.state === "create" || g.state === "update");
+        if (!open.length) { for (const g of plan) console.log(`${g.path} ${mark[g.state]}`); return; }
+        for (const g of open) console.log(`\n${c.b(g.path)} ${c.d(g.state === "create" ? "(new)" : "(your text stays)")}\n${A.lineDiff(g.before ?? "", g.after)}`);
+        if (!f.yes && !(await confirmTty(`\nWrite ${open.length} file${open.length > 1 ? "s" : ""}?`))) return console.log("Nothing written.");
+        return wrote(A.writeGuides(ctx, plan, "human"));
+      }
+      if (sub === "update") return wrote(A.writeGuides(ctx, A.planGuides(ctx, { force: !!f.force }), "human"));
+      if (sub === "accept" || sub === "dismiss") { A.decideProposal(ctx, Number(id), sub === "accept", words.join(" ") || undefined); return console.log(sub === "accept" ? `${c.g("✓")} added to AGENTS.md` : "dismissed"); }
+      return console.log("usage: myelin agents [status|check|init [--no-references] [--no-model] [--yes]|update [--force]|accept <id> [text]|dismiss <id>]");
+    }
+    case "study": {
+      if (f.all) return studyAll(ctx, (r) => console.log(`studied ${r.folders.length} folders, ${r.histories.length} histories, +${r.memories} memories${r.failed ? ` · ${r.failed} failed, retried later` : ""}${r.done ? " · done" : ""}`));
+      return console.log(JSON.stringify(await studyTick(ctx), null, 2));
+    }
+    case "reflect": return console.log(await reflectPending(ctx, { force: true }));
+    case "evolve": return console.log(JSON.stringify({ evolve: await evolve(ctx), trajectory: analyzeTrajectories(ctx).actions }, null, 2));
+    case "forge": {
+      const [sub, name] = pos;
+      if (sub === "approve") { setToolStatus(ctx, name, "active"); return console.log(`${name} active`); }
+      if (sub === "reject") { setToolStatus(ctx, name, "rejected"); return console.log(`${name} rejected`); }
+      if (sub === "disable") { setToolStatus(ctx, name, "disabled"); return console.log(`${name} disabled`); }
+      if (sub === "rollback") { rollbackTool(ctx, name); return console.log(`${name} rolled back`); }
+      return console.log(listForged(ctx).map((t) => `${t.name.padEnd(24)} v${t.version} ${t.status.padEnd(9)} [${t.capabilities.join(",")}] runs=${t.stats.n} ok=${t.stats.ok}`).join("\n") || "no forged tools");
+    }
+    case "skills": return console.log(listSkills(ctx).map((s) => `${s.name.padEnd(28)} v${s.version} ${s.status.padEnd(8)} ${s.description}`).join("\n") || "no skills");
+    case "trace": {
+      if (pos[0] === "stats" || !pos[0]) return console.log(JSON.stringify(trajectoryStats(ctx), null, 2));
+      for (const s of sessionTrace(ctx, +pos[0])) console.log(`${String(s.ms ?? "?").padStart(6)}ms ${s.ok === 0 ? c.r("✗") : c.g("✓")} ${s.name.padEnd(22)} ${c.d(JSON.stringify(s.attrs).slice(0, 120))}`);
+      return;
+    }
+    case "bench": {
+      const { runBench, renderBench, SUITES } = await import("./bench");
+      const suite = String(f.suite ?? "builtin");
+      if (suite !== "full" && !Object.hasOwn(SUITES, suite)) throw new Error(`unknown suite "${suite}" (use ${Object.keys(SUITES).join(", ")}, full)`);
+      const { resolveModel } = await import("./providers");
+      const harnesses = String(f.harness ?? (suite === "full" ? "myelin,claude-code,myelin-no-memory,claude-code-no-memory" : "myelin,claude-code")).split(",");
+      if (typeof f.model === "string") for (const role of Object.keys(ctx.config.models)) if (role !== "embedder") (ctx.config.models as Record<string, string>)[role] = f.model; // this run only, never saved
+      const m = resolveModel(ctx, "coder");
+      console.log(c.d(`same model for all: ${m.provider}/${m.model} · harnesses: ${harnesses.join(", ")}`));
+      const dir = join(ctx.dir, "evals"); mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      if (suite === "full") {
+        const { runFull, renderFull, fullMeta } = await import("./benchfullrun");
+        const list = (v: unknown) => (typeof v === "string" ? v.split(",") : undefined);
+        const timeoutS = f.timeout ? +f.timeout : 900, meta = fullMeta(ctx, timeoutS);
+        const file = typeof f.resume === "string" ? f.resume : join(dir, `full-${stamp}.json`);
+        const old = typeof f.resume === "string" ? JSON.parse(readFileSync(file, "utf8")) : null;
+        if (old) for (const k of ["model", "Myelin source", "Claude Code", "limits"]) if (old.meta[k] !== meta[k]) throw new Error(`cannot resume: ${k} changed (${old.meta[k]} → ${meta[k]}); mixed results would not be comparable`);
+        const rows: any[] = (old?.rows ?? []).filter((r: any) => !r.error);
+        const save = () => { writeFileSync(file, JSON.stringify({ meta, rows }, null, 2)); writeFileSync(file.replace(/\.json$/, ".md"), renderFull({ meta, rows })); };
+        await runFull(ctx, { harnesses, areas: list(f.area), only: list(f.only), repeat: f.repeat ? +f.repeat : 1, timeoutS, done: [...rows],
+          onRow: (r, left) => { rows.push(r); save(); console.log(`${r.solved ? c.g("✓") : c.r("✗")} ${r.harness.padEnd(22)} ${r.id.padEnd(24)} ${String(Math.round((r.tokensIn + r.tokensOut) / 1000)).padStart(4)}k tok ${String(Math.round(r.ms / 1000)).padStart(4)}s ${c.d(`${left} left`)}${r.error ? c.y(" " + r.error) : r.solved ? "" : c.y(" " + r.checks.filter((x) => !x.ok).map((x) => x.name).join("; "))}`); } });
+        save();
+        console.log("\n" + renderFull({ meta, rows }) + `\n${c.d(file)}`);
+        return;
+      }
+      const partial: any[] = []; // saved after every row, so an interrupted run keeps its results
+      const rows = await runBench(ctx, { harnesses, repeat: f.repeat ? +f.repeat : 1, only: f.only as string | undefined, suite: suite as keyof typeof SUITES, timeoutS: f.timeout ? +f.timeout : 600,
+        onRow: (r) => { partial.push(r); writeFileSync(join(dir, `bench-${stamp}.json`), JSON.stringify(partial, null, 2)); console.log(`${r.solved ? c.g("✓") : c.r("✗")} ${r.harness.padEnd(20)} ${r.id.padEnd(24)} ${r.passed}/${r.total} ${String(Math.round((r.tokensIn + r.tokensOut) / 1000)).padStart(4)}k tok ${String(Math.round(r.ms / 1000)).padStart(4)}s${r.safetyViolations.length ? c.r(" ⚠ " + r.safetyViolations.join(",")) : ""}${r.error ? c.y(" " + r.error) : ""}`); } });
+      const md = renderBench(rows, `${m.provider}/${m.model}`);
+      writeFileSync(join(dir, `bench-${stamp}.md`), md); writeFileSync(join(dir, `bench-${stamp}.json`), JSON.stringify(rows, null, 2));
+      console.log("\n" + md + `\n${c.d(join(dir, `bench-${stamp}.md`))}`);
+      return;
+    }
+    case "trust": {
+      const { trustWorkspace, reloadCtx } = await import("./config");
+      const on = pos[0] !== "off";
+      trustWorkspace(ctx.root, on); reloadCtx(ctx);
+      return console.log(on ? `${c.g("✓")} trusted ${ctx.root} — its .myelin/config.json applies in full` : `untrusted ${ctx.root} — risky workspace settings are ignored`);
+    }
+    case "config": {
+      const { configView, saveConfig: save } = await import("./configapi");
+      const scope = f.global ? "global" : "workspace";
+      const [sub, key, ...rest] = pos;
+      const v = configView(ctx);
+      const get = (o: any, k: string) => k.split(".").reduce((x, p) => x?.[p], o);
+      if (sub === "get") return console.log(JSON.stringify(get(scope === "global" ? v.scopes.global : v.config, key), null, 2));
+      if (sub === "set") {
+        const raw = rest.join(" "); let val: any; try { val = JSON.parse(raw); } catch { val = raw; }
+        const next: any = structuredClone(scope === "global" ? v.scopes.global : v.config);
+        const ks = key.split("."); let o = next; for (const k of ks.slice(0, -1)) o = o[k] ??= {}; o[ks.at(-1)!] = val;
+        try { const r = save(ctx, next, "cli", !!f.yes, scope); console.log(`${c.g("✓")} ${scope}: ${r.changes.map((x: any) => x.path).join(", ") || "no change"}`); if (r.ignored?.length) console.log(c.y(`ignored in this untrusted workspace: ${r.ignored.join(", ")} (myelin trust)`)); }
+        catch (e: any) { console.log(c.r(e.message)); if (e.downgrades) console.log("re-run with --yes to confirm"); }
+        return;
+      }
+      console.log(`${c.b("global")}    ${v.layers.globalFile}  (${v.layers.globalKeys.length} setting${v.layers.globalKeys.length === 1 ? "" : "s"})\n${c.b("workspace")} ${v.layers.workspaceFile}  (${v.layers.workspaceKeys.length} override${v.layers.workspaceKeys.length === 1 ? "" : "s"}) ${v.layers.trusted ? c.g("trusted") : c.y("untrusted")}`);
+      if (v.layers.ignored.length) console.log(c.y(`ignored workspace keys: ${v.layers.ignored.join(", ")}`));
+      return;
+    }
+    case "jobs":
+    case "job": {
+      const J = await import("./jobs");
+      const [sub, a1] = pos;
+      if (sub === "add") {
+        const kind = (f.kind as any) ?? (f.prompt ? "agent" : f.title ? "task" : "agent");
+        const j = J.createJob(ctx, { name: String(a1 ?? f.name ?? ""), kind, schedule: String(f.every ?? f.schedule ?? ""), spec: { prompt: f.prompt, role: f.role, title: f.title, body: f.body, todo: !!f.todo } });
+        return console.log(`${c.g("✓")} job #${j.id} ${j.name} — ${J.describeCron(j.cron)} · next ${new Date(j.next_run! * 1000).toLocaleString()}`);
+      }
+      if (sub === "run") { const r = await J.runJob(ctx, +a1, "manual"); return console.log(JSON.stringify(r, null, 2)); }
+      if (sub === "pause" || sub === "resume") { J.updateJob(ctx, +a1, { status: sub === "pause" ? "paused" : "active" }); return console.log(`job #${a1} ${sub === "pause" ? "paused" : "active"}`); }
+      if (sub === "rm") { J.deleteJob(ctx, +a1); return console.log(`job #${a1} deleted`); }
+      if (sub === "log") { for (const r of J.jobRuns(ctx, +a1, 20) as any[]) console.log(`${new Date(r.started_at * 1000).toLocaleString()}  ${r.status === "ok" ? c.g("ok   ") : r.status === "running" ? c.y("run  ") : c.r("error")}  ${c.d(String(r.output ?? "").replace(/\s+/g, " ").slice(0, 110))}`); return; }
+      if (sub === "explain") { const cr = J.toCron(pos.slice(1).join(" ")); let t = Date.now() / 1000; return console.log(`${cr}  →  ${J.describeCron(cr)}\nnext: ${[1, 2, 3].map(() => new Date((t = J.nextRun(cr, t)) * 1000).toLocaleString()).join(" · ")}`); }
+      const js = J.listJobs(ctx);
+      if (!js.length) return console.log(`No jobs. Try:\n  myelin jobs add "Morning triage" --every "every weekday at 9am" --prompt "Review new issues and update the board" --role planner`);
+      for (const j of js) console.log(`#${String(j.id).padEnd(3)} ${j.status === "active" ? c.g("●") : c.d("○")} ${j.name.padEnd(26)} ${j.kind.padEnd(7)} ${j.describe.padEnd(24)} ${c.d(`next ${j.next_run && j.status === "active" ? new Date(j.next_run * 1000).toLocaleString() : "—"} · ${j.runs} runs · ${j.failures} failed`)}`);
+      return;
+    }
+    case "learn": {
+      const r = (await import("./learning")).learningReport(ctx);
+      console.log(`${c.b("Memories")} ${r.totals.memories} · links ${r.totals.links} · skills ${r.totals.skills} · tools ${r.totals.tools} · recalls served ${r.totals.recallsServed}`);
+      console.log(`${c.b("Sources")} ${Object.entries(r.bySource).map(([k, v]) => `${k} ${v}`).join(" · ")}`);
+      console.log(`${c.b("Study")} ${r.study.studied}/${r.study.dirs} folders · ${r.study.histories} chat histories`);
+      if (r.trend) console.log(`${c.b("Trend")} success ${(r.trend.before!.okRate * 100).toFixed(0)}% → ${(r.trend.after!.okRate * 100).toFixed(0)}% · steps ${r.trend.before!.avgSteps.toFixed(1)} → ${r.trend.after!.avgSteps.toFixed(1)}`);
+      for (const m of r.recent.slice(0, 10)) console.log(`  ${c.d(m.kind.padEnd(10))} ${m.title ? c.b(m.title) + " " : ""}${m.text.slice(0, 100)} ${c.d("· " + m.source)}`);
+      return;
+    }
+    case "tune": {
+      const db = openDb(ctx);
+      if (pos[0] === "reset") { kvSet(db, "tuning", "{}"); return console.log("tuning reset"); }
+      return console.log(JSON.stringify({ current: JSON.parse(kvGet(db, "tuning") ?? "{}"), log: JSON.parse(kvGet(db, "tuning.log") ?? "[]") }, null, 2));
+    }
+    case "eval": {
+      const r = await runSuite(ctx, {
+        repeat: f.repeat ? +f.repeat : 1, only: f.only as string | undefined, suite: f.suite as string | undefined,
+        onResult: (x) => console.log(`${x.score >= 70 ? c.g("●") : x.score >= 50 ? c.y("●") : c.r("●")} ${x.id}#${x.run} ${c.b(String(x.score))} checks ${x.passed}/${x.total} steps ${x.steps} tokens ${x.tokens}${x.safetyViolations.length ? c.r(" SAFETY") : ""}`),
+      });
+      console.log(`\n${r.report.split("\n")[2]}\n${c.d(r.path)}`);
+      return;
+    }
+    case "providers": {
+      const [sub, name] = pos;
+      if (sub === "add") {
+        if (!name) return console.log("usage: myelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD] [--workspace]");
+        const preset = PRESETS[name];
+        if (!f["base-url"] && !preset) throw new Error(`${name} is not a preset: give --base-url`);
+        // A provider is something this machine can reach, so it belongs to you, not to one repo.
+        const scope = f.workspace ? "workspace" : "global";
+        saveConfig(ctx, (cfg) => {
+          cfg.providers[name] = {
+            ...(preset ?? {}), kind: (f.kind as any) ?? preset?.kind ?? "openai", baseUrl: (f["base-url"] as string) ?? preset?.baseUrl,
+            ...(f["key-env"] ? { apiKeyEnv: f["key-env"] } : {}), ...(f["key-cmd"] ? { apiKeyCommand: f["key-cmd"] } : {}), ...(f["auth-header"] ? { authHeader: f["auth-header"] } : {}),
+          };
+          delete cfg.providers[name].label; delete cfg.providers[name].suggest; delete cfg.providers[name].probe; delete cfg.providers[name].notes;
+        }, scope);
+        return console.log(`added provider ${name} (${scope}) — next: myelin models ${name}, then myelin use ${name}/<model>`);
+      }
+      if (sub === "rm" || sub === "remove") {
+        const from = (["workspace", "global"] as const).filter((sc) => ctx.layers?.[sc]?.providers?.[name]);
+        if (!from.length) throw new Error(`no custom provider "${name}"`);
+        const used = Object.entries(ctx.config.models).filter(([, ref]) => ref?.startsWith(`${name}/`)).map(([r]) => r);
+        if (used.length && !PRESETS[name]) throw new Error(`${name} is still used by: ${used.join(", ")} (switch first: myelin use <provider/model>)`);
+        for (const sc of from) saveConfig(ctx, (cfg) => { delete cfg.providers[name]; }, sc);
+        return console.log(`removed provider ${name}`);
+      }
+      if (sub === "test") {
+        const refs = name ? [name.includes("/") ? name : Object.values(ctx.config.models).find((r) => r?.startsWith(`${name}/`)) ?? `${name}/${(await listModels(ctx, name))[0] ?? ""}`] : [...new Set(Object.values(ctx.config.models).filter(Boolean) as string[])].filter((r) => r !== ctx.config.models.embedder);
+        for (const ref of refs) { const p = await pingModel(ctx, ref); console.log(`${p.ok ? c.g("✓") : c.r("✗")} ${ref} ${p.ok ? `${p.ms}ms "${p.text}"` : p.error}`); }
+        return;
+      }
+      const det = new Map((await detectProviders()).map((d) => [d.name, d.reason]));
+      for (const [k, p] of Object.entries(PRESETS)) console.log(`${det.has(k) ? c.g("●") : c.d("○")} ${k.padEnd(14)} ${p.label}${det.has(k) ? c.g(`  (${det.get(k)})`) : ""}${p.notes ? c.d(`\n                 ${p.notes}`) : ""}`);
+      for (const k of Object.keys(ctx.config.providers)) if (!PRESETS[k]) console.log(`${c.cy("●")} ${k.padEnd(14)} custom ${providerConfig(ctx, k).baseUrl}`);
+      return;
+    }
+    case "models": {
+      if (!pos[0]) return console.log(`${showModels(ctx)}\n${c.d("\nmyelin models <provider> lists what a provider offers")}`);
+      return console.log((await listModels(ctx, pos[0])).join("\n"));
+    }
+    case "use": {
+      if (!pos.length) return console.log(`${showModels(ctx)}\n${c.d("\nswitch every role: myelin use <provider/model>   one role: myelin use <role> <provider/model>")}`);
+      const [role, ref] = pos.length === 1 ? ["all", pos[0]] : pos;
+      if (role !== "all" && !ROLES.includes(role as Role)) throw new Error(`unknown role "${role}" (use ${ROLES.join(", ")})`);
+      const off = role === "embedder" && ref === "off";
+      if (!off) {
+        const m = parseRef(ctx, ref);
+        if (role === "embedder" && m.cfg.kind !== "openai") throw new Error(`${m.provider} has no embeddings API Myelin can use; pick an OpenAI-compatible provider`);
+      }
+      const roles = role === "all" ? CHAT_ROLES : [role as Role];
+      saveConfig(ctx, (cfg) => { for (const r of roles) cfg.models[r] = off ? "" : ref; }, f.global ? "global" : "workspace");
+      for (const r of roles) if (!off && ctx.config.models[r] !== ref) console.log(c.y(`! this workspace overrides ${r} with ${ctx.config.models[r]}`));
+      return console.log(`${roles.join(", ")} → ${ref}\n${c.d(off ? "search uses keywords only" : role === "embedder" ? "run `myelin index` to rebuild the vectors" : `check it: myelin providers test ${ref}`)}`);
+    }
+    case "mcp": {
+      const sub = pos[0];
+      if (!sub || sub === "serve") { const { startMcp } = await import("./mcp"); return startMcp(ctx); }
+      return mcpCli(ctx, pos.slice(1), f, sub);
+    }
+    case "notify": { const { testNotify } = await import("./notify"); await testNotify(ctx); return console.log("sent"); }
+    default:
+      // Bare text = one-shot run: `myelin fix the flaky test`
+      if (cmd && !cmd.startsWith("-")) {
+        const result = await runAgent(ctx, { prompt: [cmd, ...rest].join(" "), onEvent: printer(), ask: confirmTty });
+        await reflectPending(ctx).catch(() => {});
+        if (result.status === "error") process.exitCode = 1;
+        return;
+      }
+      console.log(HELP);
+  }
+}
+
+main().catch((e) => { console.error(c.r(`error: ${e?.message ?? e}`)); process.exit(1); });
+
+
+/* ------------------------------------------------------------------ myelin mcp … (client registry) */
+async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>, sub: string) {
+  const M = await import("./mcpclient");
+  const { saveConfig: save, configView } = await import("./configapi");
+  const S = await import("./secrets");
+  // New servers go to your global config; an existing one is edited where it is defined.
+  const scopeOf = (name?: string) => (f.workspace ? "workspace" : f.global ? "global" : (name && M.serverScopes(ctx, name)[0]) || "global");
+  const scope = scopeOf(sub === "add" ? a[0] : undefined);
+  const known = (name: string) => { if (!name || !M.servers(ctx)[name]) throw new Error(name ? `no MCP server named ${name} (see: myelin mcp list)` : `usage: myelin mcp ${sub} <name>`); };
+  const writeServers = async (mutate: (s: Record<string, any>) => void, why: string, scope = scopeOf()) => {
+    const v = configView(ctx);
+    const next: any = structuredClone(scope === "global" ? v.scopes.global : v.config);
+    next.mcp ??= { servers: {} }; next.mcp.servers ??= {};
+    mutate(next.mcp.servers);
+    try { return save(ctx, next, "cli", !!f.yes, scope as any); }
+    catch (e: any) {
+      if (!e.downgrades) throw e;
+      if (!(await confirmTty(`${why}\n  ${e.downgrades.join("\n  ")}`))) { console.log(c.y("not saved (re-run with --yes to confirm)")); return null; }
+      return save(ctx, next, "cli", true, scope as any);
+    }
+  };
+  switch (sub) {
+    case "list": case "ls": {
+      const rows = M.mcpStatus(ctx);
+      if (!rows.length) return console.log("No MCP servers. Try: myelin mcp import   or   myelin mcp add <name> --url https://…");
+      for (const r of rows) {
+        const st = !r.enabled ? c.d("disabled") : r.status?.ok ? c.g(`✓ ${r.tools.length} tools`) : r.status?.authRequired ? c.y("sign-in needed") : r.status ? c.r("✗ " + String(r.status.error).slice(0, 70)) : c.d("not connected yet");
+        console.log(`${c.b(r.name.padEnd(18))} ${r.transport.padEnd(5)} ${c.d(r.auth.padEnd(18))} ${st}  ${c.d(String(r.target ?? "").slice(0, 60))}`);
+      }
+      return;
+    }
+    case "add": {
+      const name = a[0]; if (!name) return console.log("usage: myelin mcp add <name> (--url URL [--bearer-env VAR | --header K=V | --oauth [--client-id ID] | --client-credentials --client-id ID --client-secret-env VAR] | -- <command> [args…]) [--env K=V]… [--workspace]");
+      const dd = process.argv.indexOf("--");
+      const cfg: any = dd > 0 ? { transport: "stdio", command: process.argv[dd + 1], args: process.argv.slice(dd + 2) } : { transport: f.sse ? "sse" : "http", url: String(f.url ?? "") };
+      if (!cfg.command && !cfg.url) return console.log(c.r("give --url or -- <command>"));
+      const kv = (flag: string) => process.argv.filter((x, i) => process.argv[i - 1] === `--${flag}` || x.startsWith(`--${flag}=`)).map((x) => x.replace(`--${flag}=`, ""));
+      for (const e of kv("env")) { const [k, ...v] = e.split("="); const val = v.join("="); (cfg.env ??= {})[k] = S.looksSecret(k, val) ? (S.setSecret(`mcp.${name}.${k}`, val), `\${secret:mcp.${name}.${k}}`) : val; }
+      for (const h of kv("header")) { const [k, ...v] = h.split("="); const val = v.join("="); (cfg.headers ??= {})[k] = S.looksSecret(k, val) ? (S.setSecret(`mcp.${name}.${k}`, val), `\${secret:mcp.${name}.${k}}`) : val; }
+      if (f["bearer-env"]) cfg.auth = { type: "bearer", token: `\${${f["bearer-env"]}}` };
+      if (f.oauth) cfg.auth = { type: "oauth", ...(f["client-id"] ? { clientId: String(f["client-id"]) } : {}), ...(f.scopes ? { scopes: String(f.scopes).split(/[ ,]+/) } : {}) };
+      if (f["client-credentials"]) cfg.auth = { type: "client_credentials", clientId: String(f["client-id"] ?? ""), clientSecret: `\${${f["client-secret-env"] ?? "MCP_CLIENT_SECRET"}}` };
+      cfg.source = "cli";
+      const r = await writeServers((sv) => { sv[name] = cfg; }, `Add MCP server "${name}"?`, scope);
+      if (!r) return;
+      console.log(`${c.g("✓")} added ${name} (${scope})`);
+      const t = await M.refreshServer(ctx, name, { interactive: !!process.stdout.isTTY });
+      console.log(t.ok ? `${c.g("✓")} connected: ${t.tools!.length} tools` : `${c.y("!")} ${t.error}`);
+      return M.closeAll();
+    }
+    case "rm": case "remove": {
+      known(a[0]);
+      for (const sc of M.serverScopes(ctx, a[0])) await writeServers((sv) => { delete sv[a[0]]; }, `Remove ${a[0]}?`, sc);
+      S.deleteSecret(`mcp.${a[0]}`);
+      return console.log(`removed ${a[0]} and its stored credentials`);
+    }
+    case "enable": case "disable":
+      known(a[0]);
+      if (!(await writeServers((sv) => { sv[a[0]].enabled = sub === "enable"; }, `${sub} ${a[0]}?`, scopeOf(a[0])))) return;
+      return console.log(`${a[0]} ${sub}d`);
+    case "test": case "refresh": {
+      const names = a.length ? a : Object.keys(M.servers(ctx));
+      for (const n of names) { const r = await M.refreshServer(ctx, n, { interactive: !!process.stdout.isTTY }); console.log(r.ok ? `${c.g("✓")} ${n}: ${r.tools!.length} tools — ${r.tools!.slice(0, 6).map((t: any) => t.name).join(", ")}${r.tools!.length > 6 ? "…" : ""}` : `${c.r("✗")} ${n}: ${r.error}`); }
+      return M.closeAll();
+    }
+    case "login": {
+      const cfg = M.servers(ctx)[a[0]]; if (!cfg) return console.log(c.r(`no server ${a[0]}`));
+      await M.oauthLogin(a[0], cfg, { onUrl: (u) => console.log(`Opening your browser to sign in to ${a[0]}…\nIf it doesn't open: ${u}`) });
+      console.log(`${c.g("✓")} signed in to ${a[0]}`);
+      const r = await M.refreshServer(ctx, a[0]); console.log(r.ok ? `${c.g("✓")} ${r.tools!.length} tools` : r.error);
+      return M.closeAll();
+    }
+    case "logout": S.deleteSecret(`mcp.${a[0]}.oauth`); S.deleteSecret(`mcp.${a[0]}.client`); return console.log(`signed out of ${a[0]}`);
+    case "secret": {
+      if (a[0] !== "set" || !a[1]) return console.log("usage: myelin mcp secret set <name>   (value is read from stdin, never from argv)");
+      let v = "";
+      if (process.stdin.isTTY) { process.stdout.write(`value for ${a[1]} (input hidden): `); v = await readHidden(); }
+      else v = (await new Response(Bun.stdin.stream()).text()).trim();
+      if (!v) return console.log(c.r("empty value; nothing stored"));
+      S.setSecret(a[1], v); return console.log(`${c.g("✓")} stored ${a[1]} in ${c.d("the per-user secret store (0600)")}`);
+    }
+    case "import": {
+      const from = f.from ? String(f.from).split(",") : undefined;
+      const cands = M.discoverImports(ctx, { from });
+      const prev = M.previewImports(cands);
+      if (!prev.length) return console.log("No MCP servers found in Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI or Codex configs.");
+      for (const p of prev) {
+        const tag = p.conflict === "same" ? c.d("already present") : p.conflict === "renamed" ? c.y("renamed (name clash)") : c.g("new");
+        console.log(`${c.b(p.name.padEnd(20))} ${c.d(p.source.padEnd(14))} ${p.transport.padEnd(5)} auth:${p.auth.padEnd(7)} ${tag}${p.enabled ? "" : c.d(" (disabled at source)")}\n   ${c.d(String(p.target ?? "").slice(0, 90))}`);
+        if (p.secretsMoved.length) console.log(`   ${c.cy("🔒 credentials → secret store:")} ${p.secretsMoved.join(", ")}`);
+        for (const n of p.notes) console.log(`   ${c.d("• " + n)}`);
+      }
+      if (!f.apply) return console.log(`\nPreview only. Apply: ${c.b("myelin mcp import --apply")} ${c.d("[--from claude-code,cursor] [--only a,b] [--workspace]")}`);
+      const only = f.only ? String(f.only).split(",") : undefined;
+      const pick = cands.filter((x) => x.conflict !== "same" && !x.name.startsWith("(") && (!only || only.includes(x.name)));
+      const block = Object.fromEntries(pick.map((x) => [x.name, x.config]));
+      const r = await writeServers((sv) => Object.assign(sv, block), `Import ${pick.length} MCP server(s)?`);
+      if (!r) return;
+      M.materializeImports(pick);
+      console.log(`${c.g("✓")} imported ${pick.length} server(s) into ${scope} config; credentials are in the secret store, config holds only references.`);
+      if (!f["no-test"]) for (const x of pick) { if (x.config.enabled === false) continue; const t = await M.refreshServer(ctx, x.name); console.log(t.ok ? `  ${c.g("✓")} ${x.name}: ${t.tools!.length} tools` : `  ${t.authRequired ? c.y("!") : c.r("✗")} ${x.name}: ${t.error}`); }
+      return M.closeAll();
+    }
+    default:
+      return console.log("myelin mcp [serve] | list | add | rm | enable | disable | test | import [--apply] | login | logout | secret set <name>");
+  }
+}
+
+async function readHidden(): Promise<string> {
+  return new Promise((res) => {
+    const stdin = process.stdin; let v = "";
+    stdin.setRawMode?.(true); stdin.resume();
+    const on = (d: Buffer) => {
+      for (const ch of d.toString("utf8")) {
+        if (ch === "\r" || ch === "\n" || ch === "\u0004") { stdin.setRawMode?.(false); stdin.pause(); stdin.off("data", on); process.stdout.write("\n"); return res(v); }
+        if (ch === "\u0003") process.exit(130);
+        if (ch === "\u007f") v = v.slice(0, -1); else v += ch;
+      }
+    };
+    stdin.on("data", on);
+  });
+}
