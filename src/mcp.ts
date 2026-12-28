@@ -1,6 +1,6 @@
 /**
- * MCP server (stdio, JSON-RPC 2.0). Lets Claude Code / Cursor / Codex / any MCP client use Myelin's
- * brain, hybrid search, board and approvals:  claude mcp add myelin -- myelin mcp
+ * MCP server (stdio, JSON-RPC 2.0). Lets Claude Code / Cursor / Codex / any MCP client use Meelin's
+ * brain, hybrid search, board and approvals:  claude mcp add meelin -- meelin mcp
  */
 import pkg from "../package.json";
 import type { Ctx } from "./config";
@@ -11,13 +11,13 @@ import { findTools } from "./toolindex";
 import { indexCode } from "./indexer";
 
 const TOOLS = [
-  { name: "myelin_search", description: "Hybrid (BM25+semantic+learned) search over this codebase and team knowledge (Jira, email, meetings).", inputSchema: { type: "object", properties: { query: { type: "string" }, kinds: { type: "array", items: { type: "string" } }, k: { type: "integer" } }, required: ["query"] } },
-  { name: "myelin_recall", description: "Recall learned memories (facts, lessons, pitfalls, decisions, preferences) with graph expansion.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "myelin_remember", description: "Store a durable, specific memory about this codebase. Use [[Wiki Links]] to connect notes.", inputSchema: { type: "object", properties: { kind: { type: "string", enum: MEMORY_KINDS }, text: { type: "string" }, title: { type: "string" }, files: { type: "array", items: { type: "string" } } }, required: ["kind", "text"] } },
-  { name: "myelin_task_create", description: "Create a card on the Myelin board (status todo = agents pick it up).", inputSchema: { type: "object", properties: { title: { type: "string" }, body: { type: "string" }, status: { type: "string", enum: ["backlog", "todo"] }, priority: { type: "integer" } }, required: ["title"] } },
-  { name: "myelin_task_list", description: "List board tasks.", inputSchema: { type: "object", properties: { status: { type: "string" } } } },
-  { name: "myelin_task_comment", description: "Comment on a task thread.", inputSchema: { type: "object", properties: { task_id: { type: "integer" }, body: { type: "string" } }, required: ["task_id", "body"] } },
-  { name: "myelin_find_tools", description: "Search Myelin's tool & skill index (including tools agents forged).", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "meelin_search", description: "Hybrid (BM25+semantic+learned) search over this codebase and team knowledge (Jira, email, meetings).", inputSchema: { type: "object", properties: { query: { type: "string" }, kinds: { type: "array", items: { type: "string" } }, k: { type: "integer" } }, required: ["query"] } },
+  { name: "meelin_recall", description: "Recall learned memories (facts, lessons, pitfalls, decisions, preferences) with graph expansion.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "meelin_remember", description: "Store a durable, specific memory about this codebase. Use [[Wiki Links]] to connect notes.", inputSchema: { type: "object", properties: { kind: { type: "string", enum: MEMORY_KINDS }, text: { type: "string" }, title: { type: "string" }, files: { type: "array", items: { type: "string" } } }, required: ["kind", "text"] } },
+  { name: "meelin_task_create", description: "Create a card on the Meelin board (status todo = agents pick it up).", inputSchema: { type: "object", properties: { title: { type: "string" }, body: { type: "string" }, status: { type: "string", enum: ["backlog", "todo"] }, priority: { type: "integer" } }, required: ["title"] } },
+  { name: "meelin_task_list", description: "List board tasks.", inputSchema: { type: "object", properties: { status: { type: "string" } } } },
+  { name: "meelin_task_comment", description: "Comment on a task thread.", inputSchema: { type: "object", properties: { task_id: { type: "integer" }, body: { type: "string" } }, required: ["task_id", "body"] } },
+  { name: "meelin_find_tools", description: "Search Meelin's tool & skill index (including tools agents forged).", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
 ];
 
 /** Check arguments against the tool's own schema, so a client gets a usable message instead of a stack-trace fragment. */
@@ -37,13 +37,13 @@ function badArgs(tool: (typeof TOOLS)[number], a: any): string | null {
 
 async function call(ctx: Ctx, name: string, a: any): Promise<string> {
   switch (name) {
-    case "myelin_search": return formatHits(await search(ctx, a.query, { k: a.k ?? 8, kinds: a.kinds }));
-    case "myelin_recall": return formatMemories(recall(ctx, a.query, 10)) || "No memories.";
-    case "myelin_remember": { const r = remember(ctx, { kind: a.kind, text: a.text, title: a.title, files: a.files, tags: a.tags, origin: "mcp" }); return r.created ? `Remembered #${r.id}` : `Reinforced #${r.id}`; }
-    case "myelin_task_create": { const t = createTask(ctx, { ...a, source: "mcp" }); return `MY-${t.id} created [${t.status}]`; }
-    case "myelin_task_list": return listTasks(ctx, a.status).map((t) => `MY-${t.id} [${t.status}] ${t.title}`).join("\n") || "Empty.";
-    case "myelin_task_comment": addComment(ctx, a.task_id, "mcp", a.body); return "ok";
-    case "myelin_find_tools": return (await findTools(ctx, a.query)).map((t) => `${t.kind} ${t.name}: ${t.description}`).join("\n") || "none";
+    case "meelin_search": return formatHits(await search(ctx, a.query, { k: a.k ?? 8, kinds: a.kinds }));
+    case "meelin_recall": return formatMemories(recall(ctx, a.query, 10)) || "No memories.";
+    case "meelin_remember": { const r = remember(ctx, { kind: a.kind, text: a.text, title: a.title, files: a.files, tags: a.tags, origin: "mcp" }); return r.created ? `Remembered #${r.id}` : `Reinforced #${r.id}`; }
+    case "meelin_task_create": { const t = createTask(ctx, { ...a, source: "mcp" }); return `MY-${t.id} created [${t.status}]`; }
+    case "meelin_task_list": return listTasks(ctx, a.status).map((t) => `MY-${t.id} [${t.status}] ${t.title}`).join("\n") || "Empty.";
+    case "meelin_task_comment": addComment(ctx, a.task_id, "mcp", a.body); return "ok";
+    case "meelin_find_tools": return (await findTools(ctx, a.query)).map((t) => `${t.kind} ${t.name}: ${t.description}`).join("\n") || "none";
   }
   throw new Error(`unknown tool ${name}`);
 }
@@ -58,7 +58,7 @@ export async function handleRpc(ctx: Ctx, msg: any): Promise<any | null> {
   const ok = (result: any) => ({ jsonrpc: "2.0", id: msg.id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id: msg.id, error: { code, message } });
   switch (msg.method) {
-    case "initialize": return ok({ protocolVersion: VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "myelin", version: pkg.version } });
+    case "initialize": return ok({ protocolVersion: VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "meelin", version: pkg.version } });
     case "ping": return ok({});
     case "tools/list": return ok({ tools: TOOLS });
     case "tools/call": {

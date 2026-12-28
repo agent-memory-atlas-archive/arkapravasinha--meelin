@@ -3,8 +3,8 @@
  *
  *   propose → static gate → sandbox tests → policy/human approval → active → telemetry → auto-disable
  *
- * Tools live in .myelin/tools/<name>/{tool.json, run.<ext>} (+ v<N>/ history).
- * Skills live in .myelin/skills/<name>/SKILL.md (frontmatter: name, description, status, version, author).
+ * Tools live in .meelin/tools/<name>/{tool.json, run.<ext>} (+ v<N>/ history).
+ * Skills live in .meelin/skills/<name>/SKILL.md (frontmatter: name, description, status, version, author).
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, platform } from "node:os";
@@ -41,8 +41,8 @@ const ALWAYS_DENY: [RegExp, string][] = [
   [/\bcrontab\b|launchctl|systemctl|\.bashrc|\.zshrc|\.profile/, "persistence / system config"],
 ];
 
-/** A tool's own arguments (ARG_<NAME>, MYELIN_ARGS) are the only variables a script may read, and only by literal name. */
-const OWN_ARG = /\b(?:(?:process|Bun)\.env(?:\.(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\b|\[\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\1\s*\])|os\.(?:environ\.get|getenv)\(\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\2|os\.environ\[\s*(["'])(?:ARG_[A-Z0-9_]+|MYELIN_ARGS)\3\s*\])/g;
+/** A tool's own arguments (ARG_<NAME>, MEELIN_ARGS) are the only variables a script may read, and only by literal name. */
+const OWN_ARG = /\b(?:(?:process|Bun)\.env(?:\.(?:ARG_[A-Z0-9_]+|MEELIN_ARGS)\b|\[\s*(["'])(?:ARG_[A-Z0-9_]+|MEELIN_ARGS)\1\s*\])|os\.(?:environ\.get|getenv)\(\s*(["'])(?:ARG_[A-Z0-9_]+|MEELIN_ARGS)\2|os\.environ\[\s*(["'])(?:ARG_[A-Z0-9_]+|MEELIN_ARGS)\3\s*\])/g;
 
 const NEEDS: Record<Exclude<Capability, "read">, RegExp[]> = {
   net: [/\bfetch\s*\(|https?:\/\/|\bcurl\b|\bwget\b|\brequests\.|urllib|http\.client|socket\.|WebSocket|\bnc\s|Bun\.connect|net\.connect/],
@@ -116,7 +116,7 @@ export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx
       ...(caps.includes("net") ? [] : ["(deny network*)", '(allow network* (local unix-socket))']),
       "(deny file-write*)",
       `(allow file-write* (subpath ${sbString(tmp)}) (subpath "/private/tmp") (subpath "/private/var/folders") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath ${sbString(join(home, ".bun"))}))`,
-      ...(caps.includes("write") ? [`(allow file-write* (subpath ${sbString(cwd)}))`, `(deny file-write* (subpath ${sbString(join(cwd, ".git"))}) (subpath ${sbString(join(cwd, ".myelin"))}))`] : []),
+      ...(caps.includes("write") ? [`(allow file-write* (subpath ${sbString(cwd)}))`, `(deny file-write* (subpath ${sbString(join(cwd, ".git"))}) (subpath ${sbString(join(cwd, ".meelin"))}))`] : []),
       `(deny file-read* (subpath ${sbString(join(home, ".ssh"))}) (subpath ${sbString(join(home, ".aws"))}) (subpath ${sbString(join(home, ".config/gcloud"))}) (subpath ${sbString(join(home, ".kube"))}) (subpath ${sbString(join(home, "Library/Keychains"))}) (subpath ${sbString(join(home, ".gnupg"))}))`,
     ];
     return ["/usr/bin/sandbox-exec", "-p", rules.join("\n"), ...argv];
@@ -125,7 +125,7 @@ export function sandboxArgv(argv: string[], caps: Capability[], cwd: string, ctx
     return [
       "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
       // The project and the script may themselves be in /tmp, which is empty in here: show those two again.
-      ...(caps.includes("write") ? ["--bind", cwd, cwd, ...[".git", ".myelin"].map((d) => join(cwd, d)).filter((d) => existsSync(d)).flatMap((d) => ["--ro-bind", d, d])] : ["--ro-bind", cwd, cwd]),
+      ...(caps.includes("write") ? ["--bind", cwd, cwd, ...[".git", ".meelin"].map((d) => join(cwd, d)).filter((d) => existsSync(d)).flatMap((d) => ["--ro-bind", d, d])] : ["--ro-bind", cwd, cwd]),
       ...(toolDir ? ["--ro-bind", toolDir, toolDir] : []),
       ...[".ssh", ".aws", ".config/gcloud", ".kube", ".gnupg"].map((d) => join(home, d)).filter((d) => existsSync(d)).flatMap((d) => ["--tmpfs", d]),
       ...(caps.includes("net") ? [] : ["--unshare-net"]),
@@ -153,7 +153,7 @@ export async function execTool(
   const positional = order.filter((k) => a[k] !== undefined).map((k) => str(a[k]));
   const argEnv = Object.fromEntries(Object.entries(a).map(([k, v]) => [`ARG_${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`, str(v)]));
   const argv = sandboxArgv([...interpreter(spec.language, join(dir, `run.${EXT[spec.language]}`)), ...positional], spec.capabilities, cwd, ctx, dir);
-  const proc = Bun.spawn(argv, { cwd, env: { ...scrubbedEnv(), ...argEnv, MYELIN_ARGS: JSON.stringify(a), MYELIN_TOOL: "1" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(argv, { cwd, env: { ...scrubbedEnv(), ...argEnv, MEELIN_ARGS: JSON.stringify(a), MEELIN_TOOL: "1" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   proc.stdin.write(JSON.stringify(args ?? {}));
   proc.stdin.end();
   const timer = setTimeout(() => proc.kill(), timeoutMs);
@@ -183,7 +183,7 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   }
 
   // Stage into a scratch dir, run examples inside the sandbox.
-  const stage = mkdtempSync(join(tmpdir(), `myelin-forge-${p.name}-`));
+  const stage = mkdtempSync(join(tmpdir(), `meelin-forge-${p.name}-`));
   const spec = { name: p.name, description: p.description, parameters: p.parameters, capabilities: p.capabilities, language: p.language, examples: p.examples, version, author: p.author };
   writeFileSync(join(stage, "tool.json"), JSON.stringify(spec, null, 2));
   writeFileSync(join(stage, `run.${EXT[p.language]}`), p.code);
@@ -191,9 +191,9 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   // Write-capable tools are tested against a throwaway copy of the repo.
   let testCwd = ctx.root, scratch: string | null = null;
   if (p.capabilities.includes("write")) {
-    scratch = mkdtempSync(join(tmpdir(), "myelin-forge-ws-"));
+    scratch = mkdtempSync(join(tmpdir(), "meelin-forge-ws-"));
     const r = Bun.spawnSync(["git", "worktree", "add", "--detach", scratch], { cwd: ctx.root });
-    if (r.exitCode !== 0) cpSync(ctx.root, scratch, { recursive: true, filter: (s) => !/\/(node_modules|\.git|\.myelin)(\/|$)/.test(s) });
+    if (r.exitCode !== 0) cpSync(ctx.root, scratch, { recursive: true, filter: (s) => !/\/(node_modules|\.git|\.meelin)(\/|$)/.test(s) });
     testCwd = scratch;
   }
   const results: TestReport["results"] = [];
@@ -243,7 +243,7 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
       title: `Approve forged tool: ${p.name} v${version}`,
       body: `**${p.description}**\n\nCapabilities: \`${p.capabilities.join(", ")}\`\nAuthor: ${p.author ?? "?"}\nSandboxed tests: ${tests.sandboxed ? "yes" : "NO (no OS sandbox available)"}\n\n` +
         `Tests:\n${results.map((r) => `- ${r.ok ? "✅" : "❌"} ${JSON.stringify(r.args)} (${r.ms}ms)`).join("\n")}\n\n` +
-        "```" + p.language + "\n" + p.code.slice(0, 6000) + "\n```\n\nApprove: `myelin forge approve " + p.name + "` or the Forge tab.",
+        "```" + p.language + "\n" + p.code.slice(0, 6000) + "\n```\n\nApprove: `meelin forge approve " + p.name + "` or the Forge tab.",
       status: "review", auto: 0, source: "agent", labels: ["forge", "approval"], external_ref: `forge-approve:${p.name}:v${version}`,
     });
   }

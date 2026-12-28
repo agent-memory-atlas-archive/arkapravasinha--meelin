@@ -1,6 +1,6 @@
 /**
- * Per-user secret store for credentials Myelin must hold itself (imported MCP keys, OAuth tokens).
- * Lives in the user's Myelin home (never in a workspace), file mode 0600, and agents are hard-denied from it.
+ * Per-user secret store for credentials Meelin must hold itself (imported MCP keys, OAuth tokens).
+ * Lives in the user's Meelin home (never in a workspace), file mode 0600, and agents are hard-denied from it.
  * Config files only ever contain references: ${secret:name} or ${ENV_VAR} / ${ENV_VAR:-default}.
  */
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
@@ -49,7 +49,7 @@ export function expandRefs(v: string): string {
   return v.replace(/\$\{(secret:)?([A-Za-z0-9_.:\-]+?)(?::-([^}]*))?\}/g, (_m, isSecret, name, dflt) => {
     if (isSecret) {
       const s = getSecret(name);
-      if (s == null) throw new MissingSecretError(`missing secret "${name}" — run: myelin mcp secret set ${name}`);
+      if (s == null) throw new MissingSecretError(`missing secret "${name}" — run: meelin mcp secret set ${name}`);
       return s;
     }
     const e = process.env[name] ?? dflt;

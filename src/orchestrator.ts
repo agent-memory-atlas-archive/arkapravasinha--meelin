@@ -24,11 +24,11 @@ async function git(cwd: string, ...args: string[]) {
 }
 
 async function commitChanges(cwd: string, task: Task) {
-  await git(cwd, "add", "-A", "--", ".", ":(exclude).myelin");
+  await git(cwd, "add", "-A", "--", ".", ":(exclude).meelin");
   if ((await git(cwd, "diff", "--cached", "--name-only")).trim())
 {
-    const named = await git(cwd, "config", "user.email").catch(() => ""); // no git identity on this computer: commit as Myelin
-    await git(cwd, ...(named.trim() ? [] : ["-c", "user.name=myelin", "-c", "user.email=myelin@localhost"]), "commit", "-qm", `MY-${task.id}: ${task.title}`);
+    const named = await git(cwd, "config", "user.email").catch(() => ""); // no git identity on this computer: commit as Meelin
+    await git(cwd, ...(named.trim() ? [] : ["-c", "user.name=meelin", "-c", "user.email=meelin@localhost"]), "commit", "-qm", `MY-${task.id}: ${task.title}`);
   }
 }
 
@@ -40,7 +40,7 @@ async function ensureWorktree(ctx: Ctx, t: Task): Promise<string> {
   await git(ctx.root, "rev-parse", "--verify", "HEAD");
   const dir = join(ctx.dir, "worktrees", `MY-${t.id}`);
   mkdirSync(join(ctx.dir, "worktrees"), { recursive: true });
-  const branch = `myelin/MY-${t.id}`;
+  const branch = `meelin/MY-${t.id}`;
   const existing = await git(ctx.root, "branch", "--list", branch);
   await git(ctx.root, "worktree", "add", ...(existing.trim() ? [dir, branch] : ["-b", branch, dir, "HEAD"]));
   updateTask(ctx, t.id, { worktree: dir, branch });
@@ -110,7 +110,7 @@ export async function processTask(ctx: Ctx, task: Task, workerId: string) {
 export async function mergeTask(ctx: Ctx, id: number): Promise<string> {
   const t = getTask(ctx, id);
   if (!t?.branch) throw new Error("Task has no branch (worked in place?)");
-  if (t.status !== "review" || t.labels.includes("needs-human") || t.branch !== `myelin/MY-${id}`) throw new Error("Task requires a successful review before merge");
+  if (t.status !== "review" || t.labels.includes("needs-human") || t.branch !== `meelin/MY-${id}`) throw new Error("Task requires a successful review before merge");
   if (t.worktree && (await git(t.worktree, "status", "--porcelain")).trim()) throw new Error("Worktree changed since review. Review again before merging.");
   const output = await git(ctx.root, "merge", "--no-ff", "-m", `Merge MY-${t.id}: ${t.title}`, t.branch);
   if (t.worktree) await git(ctx.root, "worktree", "remove", t.worktree);

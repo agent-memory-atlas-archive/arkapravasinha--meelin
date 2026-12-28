@@ -1,7 +1,7 @@
 /**
- * Workspace registry: every repo you use Myelin in. Each workspace keeps its own brain (.myelin/brain.db),
- * board, jobs and config; the global layer (~/.config/myelin) holds shared config, the global brain and secrets.
- * One `myelin serve` can show and switch between all of them; `myelin serve --all` runs their jobs too.
+ * Workspace registry: every repo you use Meelin in. Each workspace keeps its own brain (.meelin/brain.db),
+ * board, jobs and config; the global layer (~/.config/meelin) holds shared config, the global brain and secrets.
+ * One `meelin serve` can show and switch between all of them; `meelin serve --all` runs their jobs too.
  */
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -54,7 +54,7 @@ export class WorkspaceSet {
 
 /* ------------------------------------------------------------------ brain placement & connections */
 /**
- * Move this workspace's brain between the repo (.myelin/brain.db) and the Myelin home. Copies with VACUUM INTO
+ * Move this workspace's brain between the repo (.meelin/brain.db) and the Meelin home. Copies with VACUUM INTO
  * (consistent even mid-write), keeps the old file as brain.db.moved-<ts> so nothing is lost, then records brain.home.
  */
 export async function moveBrain(ctx: Ctx, to: "workspace" | "global"): Promise<{ from: string; to: string; moved: boolean }> {
@@ -77,7 +77,7 @@ export async function moveBrain(ctx: Ctx, to: "workspace" | "global"): Promise<{
 /** Add/remove a brain connection. Workspace scope needs a trusted workspace (untrusted repos cannot connect brains). */
 export async function setBrainConnection(ctx: Ctx, name: string, on: boolean, scope: "workspace" | "global" = "workspace") {
   const { saveConfig, scopeEffective } = await import("./configapi");
-  if (!name.startsWith("@") && name !== "global" && !findWorkspace(name)) throw new Error(`unknown workspace "${name}" (see: myelin workspace list) — shared brains start with @`);
+  if (!name.startsWith("@") && name !== "global" && !findWorkspace(name)) throw new Error(`unknown workspace "${name}" (see: meelin workspace list) — shared brains start with @`);
   const cur = structuredClone(scopeEffective(ctx, scope));
   const list = new Set(cur.brain?.connect ?? []);
   if (on) list.add(name); else list.delete(name);

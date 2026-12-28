@@ -1,7 +1,7 @@
 node_modules
 dist
-.myelin/brain.db*
-.myelin/worktrees
+.meelin/brain.db*
+.meelin/worktrees
 
 # Private workspace state, generated reports and machine-local settings
-.myelin/
+.meelin/

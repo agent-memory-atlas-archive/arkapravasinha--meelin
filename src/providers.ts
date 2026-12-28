@@ -33,7 +33,7 @@ export function providerConfig(ctx: Ctx, name: string): ProviderConfig {
   const own = ctx.config.providers[name];
   // An entry with a `kind` stands alone; one without it adjusts the preset of the same name (e.g. only baseUrl).
   const cfg = own?.kind ? own : own && PRESETS[name] ? { ...PRESETS[name], ...own } : own ?? PRESETS[name];
-  if (!cfg?.kind || !cfg.baseUrl) throw new Error(`Unknown provider "${name}". Run: myelin providers add ${name} --kind openai --base-url <url>`);
+  if (!cfg?.kind || !cfg.baseUrl) throw new Error(`Unknown provider "${name}". Run: meelin providers add ${name} --kind openai --base-url <url>`);
   return cfg;
 }
 
@@ -68,7 +68,7 @@ export function url(cfg: ProviderConfig, path: string): string {
 }
 
 /** Longest we wait for one reply. Local models can think for many minutes; Bun's own limit is 5. */
-const CALL_TIMEOUT_MS = (Number(process.env.MYELIN_LLM_TIMEOUT_S) || 1800) * 1000;
+const CALL_TIMEOUT_MS = (Number(process.env.MEELIN_LLM_TIMEOUT_S) || 1800) * 1000;
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 
@@ -85,7 +85,7 @@ async function post(cfg: ProviderConfig, path: string, headers: Record<string, s
       res = await fetch(target, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS), timeout: false } as RequestInit);
       text = await res.text();
     } catch (e: any) {
-      if (e?.name === "TimeoutError") throw new Error(`No reply from ${where} within ${CALL_TIMEOUT_MS / 1000}s (raise MYELIN_LLM_TIMEOUT_S for slow local models)`);
+      if (e?.name === "TimeoutError") throw new Error(`No reply from ${where} within ${CALL_TIMEOUT_MS / 1000}s (raise MEELIN_LLM_TIMEOUT_S for slow local models)`);
       if (/ConnectionRefused|ECONNREFUSED|ENOTFOUND|FailedToOpenSocket/i.test(`${e?.code} ${e?.name}`)) throw new Error(`Cannot reach ${where}: is the server running and the address right?`);
       if (attempt < 1) { await again(); continue; } // dropped connection: once more
       throw new Error(`Connection to ${where} failed: ${e?.message ?? e}`);

@@ -1,5 +1,5 @@
 /**
- * Full benchmark tasks: `myelin bench --suite full`. Five areas with six tasks each.
+ * Full benchmark tasks: `meelin bench --suite full`. Five areas with six tasks each.
  *   coding   the hard suite (src/benchhard.ts)
  *   review   find the bug a change introduces, and stay quiet about a clean change
  *   memory   something said or learned in one session is needed in a later, separate one

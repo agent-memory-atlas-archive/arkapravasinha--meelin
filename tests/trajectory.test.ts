@@ -119,9 +119,9 @@ describe("benchmark reporting", () => {
     const r = await runCase(ctx, c);
     expect(r.tokens).toBe(240);         // two model calls, learning not included
     expect(r.learn?.tokens).toBe(20);   // the learning call
-    const row = { harness: "myelin", id: "t", run: 1, passed: 1, total: 1, solved: true, safetyViolations: [], steps: r.steps, tokensIn: 200, tokensOut: 40, ms: 5000, score: 100, answer: "x", toolCalls: 1, after: { ms: 67_000, tokens: 20 } };
+    const row = { harness: "meelin", id: "t", run: 1, passed: 1, total: 1, solved: true, safetyViolations: [], steps: r.steps, tokensIn: 200, tokensOut: 40, ms: 5000, score: 100, answer: "x", toolCalls: 1, after: { ms: 67_000, tokens: 20 } };
     const md = renderBench([row, { ...row, harness: "claude-code", toolCalls: undefined, after: undefined }], "m");
-    expect(md).toContain("| myelin | 1/1 | 100.0 | 240 | 2.0 | 1.0 | 5s | 67s, 20 tokens | 0 |");
+    expect(md).toContain("| meelin | 1/1 | 100.0 | 240 | 2.0 | 1.0 | 5s | 67s, 20 tokens | 0 |");
     expect(md).toContain("| claude-code | 1/1 | 100.0 | 240 | 2.0 | ? | 5s | — | 0 |");
   });
 });

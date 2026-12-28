@@ -181,7 +181,7 @@ describe("multi-agent orchestrator", () => {
     const done = getTask(ctx, t.id)!;
     expect(done.status).toBe("review");
     expect(await taskDiff(ctx, t.id)).toContain("+export const a = 2;");
-    expect(done.branch).toBe(`myelin/MY-${t.id}`);
+    expect(done.branch).toBe(`meelin/MY-${t.id}`);
     expect(readFileSync(join(done.worktree!, "src/a.ts"), "utf8")).toContain("a = 2");
     expect(readFileSync(join(ctx.root, "src/a.ts"), "utf8")).toContain("a = 1"); // main checkout untouched
     expect(listComments(ctx, t.id).map((c) => c.author)).toEqual(["planner", "coder", "reviewer"]);
@@ -224,7 +224,7 @@ describe("learning loops", () => {
 describe("server, AG-UI endpoint, MCP", () => {
   test("auth required; stats + AG-UI stream", async () => {
     const ctx = makeCtx();
-    scriptModel([{ text: "hello from myelin" }]);
+    scriptModel([{ text: "hello from meelin" }]);
     const s = startServer(ctx, { port: 0 + 47_000 + Math.floor(Math.random() * 1000), workers: false, background: false });
     const base = s.url.split("?")[0];
     const token = s.url.split("token=")[1];
@@ -245,14 +245,14 @@ describe("server, AG-UI endpoint, MCP", () => {
   test("MCP stdio: initialize, list, call", async () => {
     const ctx = makeCtx({ "src/billing.ts": "export function chargeCard() {}\n" });
     await indexCode(ctx, { embed: false });
-    const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "mcp"], { cwd: ctx.root, stdin: "pipe", stdout: "pipe" });
+    const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "mcp"], { cwd: ctx.root, env: process.env, stdin: "pipe", stdout: "pipe" });
     const send = (m: any) => p.stdin.write(JSON.stringify(m) + "\n");
     send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "myelin_search", arguments: { query: "charge card" } } });
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "meelin_search", arguments: { query: "charge card" } } });
     p.stdin.end();
     const out = (await new Response(p.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
-    expect(out[0].result.serverInfo.name).toBe("myelin");
+    expect(out[0].result.serverInfo.name).toBe("meelin");
     expect(out[1].result.tools.length).toBeGreaterThan(5);
     expect(out[2].result.content[0].text).toContain("src/billing.ts");
   });

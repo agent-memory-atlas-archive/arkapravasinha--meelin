@@ -1,5 +1,5 @@
 /**
- * Coding suite for `myelin bench --suite coding`.
+ * Coding suite for `meelin bench --suite coding`.
  *  - tag "structure": needs the call structure (aliases, barrels, same-named methods), where grep alone misleads.
  *  - tag "neutral":   ordinary coding; shows whether extra tooling costs tokens where it cannot help.
  * Checks are hidden: they run after the agent finishes, and the agent never sees them. Prompts never name a tool.

@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCtx, type Ctx } from "../src/config";
 // Tests never touch the real user's global config, brain or tokens.
-process.env.MYELIN_HOME = mkdtempSync(join(tmpdir(), "myelin-home-"));
+process.env.MEELIN_HOME = mkdtempSync(join(tmpdir(), "meelin-home-"));
 import { setChatOverride, type ChatResult, type Msg, type ToolSpec } from "../src/providers";
 
 export function makeRepo(files: Record<string, string>, git = true): string {
-  const dir = mkdtempSync(join(tmpdir(), "myelin-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "meelin-test-"));
   for (const [p, c] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, p)), { recursive: true });
     writeFileSync(join(dir, p), c);

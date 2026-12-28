@@ -4,10 +4,10 @@
  *  - There is ONE instruction file: AGENTS.md in the root. All rules live there and it is always loaded.
  *    Larger feature folders get a reference file, docs/agents/<folder>.md, that AGENTS.md links to. References hold facts,
  *    never rules, and are read only when needed. CLAUDE.md and AGENTS.md files in folders are named as references too.
- *  - Humans own the files. Myelin owns one marked block per file and never edits a line outside it.
+ *  - Humans own the files. Meelin owns one marked block per file and never edits a line outside it.
  *  - The block holds facts computed from the repository (commands, layout, key files). No model writes them, so an
  *    update costs no tokens and cannot make things up. Folder purposes and rules in the block may be edited by hand;
- *    they are kept. If somebody edits the facts by hand, Myelin stops updating that file and says so.
+ *    they are kept. If somebody edits the facts by hand, Meelin stops updating that file and says so.
  *  - These files steer every later session, also in other tools. So text that comes from a model or from memories
  *    is only ever PROPOSED; a human accepts it. (Exception: descriptions a human asked for with `init` and can preview.)
  *  - Automatic writes obey the permission rules for write_file and edit_file, and only touch files that already carry the block.
@@ -24,7 +24,7 @@ import { decide } from "./approvals";
 
 export const FILE = "AGENTS.md", REF_DIR = "docs/agents";
 const refPath = (dir: string) => `${REF_DIR}/${dir}.md`;
-const BEGIN = /^<!-- myelin:begin(?: ([a-z0-9]+))?[^\n]*-->$/m, END = "<!-- myelin:end -->";
+const BEGIN = /^<!-- meelin:begin(?: ([a-z0-9]+))?[^\n]*-->$/m, END = "<!-- meelin:end -->";
 const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".scala", ".ex", ".exs", ".vue", ".svelte", ".dart", ".lua", ".sql", ".sh"]);
 /** Folders that group features and are not features themselves. */
 const CONTAINERS = new Set(["src", "lib", "app", "apps", "packages", "services", "modules", "features", "crates", "cmd", "internal", "pkg"]);
@@ -114,7 +114,7 @@ export function parseBlock(text: string): Block | null {
 function renderBlock(sections: [string, string[]][], rules: string[], reference: boolean): string {
   const facts = sections.filter(([, l]) => l.length).map(([h, l]) => `\n## ${h}\n\n${l.join("\n")}\n`).join("");
   const body = `\n${facts}${rules.length ? `\n## Rules\n\n${rules.join("\n")}\n` : ""}\n`;
-  return `<!-- myelin:begin ${factHash(body)} Kept current by Myelin. ${reference ? "Put your own text" : "You may edit folder purposes and Rules; put everything else"} outside this block. -->${body}${END}`;
+  return `<!-- meelin:begin ${factHash(body)} Kept current by Meelin. ${reference ? "Put your own text" : "You may edit folder purposes and Rules; put everything else"} outside this block. -->${body}${END}`;
 }
 
 /** One safe line of prose from a model, a memory or a human: no markup that could end the block, no secrets. */
@@ -284,8 +284,8 @@ export function decideProposal(ctx: Ctx, id: number, accept: boolean, text?: str
     if (!t) throw new Error("the text is empty or looks like a secret");
     const words: Words = p.kind === "rule" ? { rules: [t] } : { purposes: { [p.dir!]: t } };
     const g = planGuides(ctx, { words }).find((g) => g.path === FILE);
-    if (!g || g.state === "unmanaged") throw new Error(`${FILE} is not maintained by Myelin; run \`myelin agents init\``);
-    if (g.state === "edited") throw new Error(`the facts in Myelin's block of ${FILE} were edited by hand; run \`myelin agents update --force\` first, or add the line yourself`);
+    if (!g || g.state === "unmanaged") throw new Error(`${FILE} is not maintained by Meelin; run \`meelin agents init\``);
+    if (g.state === "edited") throw new Error(`the facts in Meelin's block of ${FILE} were edited by hand; run \`meelin agents update --force\` first, or add the line yourself`);
     const r = writeGuides(ctx, [g], "human");
     if (r.skipped.length) throw new Error(`${FILE}: ${r.skipped[0].why}`);
   }
@@ -327,14 +327,14 @@ function readInside(root: string, p: string, max: number): string | null {
   try {
     const real = realpathSync(join(root, p)), top = realpathSync(root); // links are fine as long as they stay in the workspace
     if (!real.startsWith(top + sep)) return null;
-    const t = readFileSync(real, "utf8").replace(/^<!-- myelin:(begin|end)[^\n]*-->\n?/gm, "").trim();
+    const t = readFileSync(real, "utf8").replace(/^<!-- meelin:(begin|end)[^\n]*-->\n?/gm, "").trim();
     return t.length > max ? `${t.slice(0, max)}\n[cut here: read ${p} for the rest]` : t;
   } catch { return null; }
 }
 
 /** The one instruction file, for the system prompt. Without an AGENTS.md, CLAUDE.md takes its place. Others are only named. */
 export function rootInstructions(root: string): string[] {
-  const names = [FILE, "CLAUDE.md", `.myelin/${FILE}`];
+  const names = [FILE, "CLAUDE.md", `.meelin/${FILE}`];
   for (const [i, f] of names.entries()) {
     const t = readInside(root, f, 12_000);
     if (!t) continue;
@@ -373,7 +373,7 @@ export const GUIDE_TOOL: Tool = {
     if (env.cwd !== ctx.root && a.action !== "status") return "Error: AGENTS.md is updated in the main checkout after your work is merged. Edit the text yourself if this task is about it.";
     if (a.action === "status") { const s = guideStatus(ctx); return JSON.stringify({ ...s, files: s.files.map(({ path, state }) => ({ path, state })) }, null, 1); }
     if (a.action === "propose_rule") {
-      if (!isManaged(ctx)) return "Error: this repository has no AGENTS.md that Myelin maintains. Offer the user to create one.";
+      if (!isManaged(ctx)) return "Error: this repository has no AGENTS.md that Meelin maintains. Offer the user to create one.";
       const p = proposeRule(ctx, { text: a.rule, source: `session ${env.sessionId}` });
       return p ? `Proposed for AGENTS.md (#${p.id}). It takes effect only when a human accepts it.` : "Not proposed: empty, already known, or it looks like a secret.";
     }

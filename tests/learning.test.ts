@@ -87,7 +87,7 @@ describe("self-built tools", () => {
   test("the gate lets a script read its own arguments, and no other variable", () => {
     const env = (language: string, code: string) => staticGate(tool({ language, code }) as any).problems.filter((p) => p.includes("environment")).length;
     expect(env("py", 'import os\nprint(os.environ.get("ARG_DIRECTORY"), os.environ["ARG_X"], os.getenv(\'ARG_Y\', "."))')).toBe(0);
-    expect(env("ts", 'console.log(process.env.ARG_DIRECTORY ?? process.env["MYELIN_ARGS"])')).toBe(0);
+    expect(env("ts", 'console.log(process.env.ARG_DIRECTORY ?? process.env["MEELIN_ARGS"])')).toBe(0);
     for (const code of ['import os\nprint(os.environ)', 'import os\nprint(os.environ["HOME"])', 'import os\nprint(os.getenv("OPENAI_API_KEY"))', "from os import environ", 'import os\nn="ARG_X"\nprint(os.environ[n])', 'import os\nprint(os.environ.get("ARG_X"), dict(os.environ))'])
       expect(env("py", code)).toBe(1);
     for (const code of ["console.log(process.env)", "console.log(process.env.HOME)", "console.log(process.env.ARG_X, process.env[k])", 'console.log(process.env["ARG_X" + k])'])

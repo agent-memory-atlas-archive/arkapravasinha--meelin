@@ -209,8 +209,8 @@ CREATE INDEX IF NOT EXISTS graph_types_name ON graph_types(root, name);
 const cache = new Map<string, Database>();
 
 /**
- * Where a workspace's brain lives. Default: <repo>/.myelin/brain.db. With brain.home = "global" it lives in the
- * user's Myelin home (~/.config/myelin/workspaces/<id>/brain.db), so learning survives clones and never touches the repo.
+ * Where a workspace's brain lives. Default: <repo>/.meelin/brain.db. With brain.home = "global" it lives in the
+ * user's Meelin home (~/.config/meelin/workspaces/<id>/brain.db), so learning survives clones and never touches the repo.
  */
 export function brainPath(ctx: Ctx): string {
   const g = ctx.layers?.globalDir;

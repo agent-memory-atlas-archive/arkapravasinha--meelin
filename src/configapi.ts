@@ -135,7 +135,7 @@ export function configView(ctx: Ctx) {
 export function unknownProviders(prev: any, next: any): string[] {
   return Object.entries<any>(next.models ?? {})
     .filter(([r, ref]) => ref && ref !== prev.models?.[r])
-    .flatMap(([r, ref]) => { const p = String(ref).split("/")[0]; return next.providers?.[p] || PRESETS[p] ? [] : [`models.${r}: unknown provider "${p}" (add it first: myelin providers add ${p} --base-url <url>)`]; });
+    .flatMap(([r, ref]) => { const p = String(ref).split("/")[0]; return next.providers?.[p] || PRESETS[p] ? [] : [`models.${r}: unknown provider "${p}" (add it first: meelin providers add ${p} --base-url <url>)`]; });
 }
 
 export function saveConfig(ctx: Ctx, next: Config, actor: string, confirmDowngrade = false, scope: Scope = "workspace") {
@@ -185,7 +185,7 @@ export function setTrust(ctx: Ctx, trusted: boolean, actor: string) {
 
 /** Shareable export: config only (no secrets exist in it), with metadata. */
 export function exportConfig(ctx: Ctx) {
-  return { $schema: "myelin.config/v1", exportedAt: new Date().toISOString(), config: ctx.config };
+  return { $schema: "meelin.config/v1", exportedAt: new Date().toISOString(), config: ctx.config };
 }
 
 export function importPreview(ctx: Ctx, file: any, scope: Scope = "workspace") {

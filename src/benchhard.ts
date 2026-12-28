@@ -1,5 +1,5 @@
 /**
- * Hard suite for `myelin bench --suite hard`: six tasks inside one generated 205-file TypeScript repo.
+ * Hard suite for `meelin bench --suite hard`: six tasks inside one generated 205-file TypeScript repo.
  *  - Every domain has its own `format`, `round` and `Store.post`, so a name search returns mostly wrong hits.
  *  - The repo's visible tests cover only a few callers: green tests do not mean finished.
  *  - tag "structure": needs who-calls-what. tag "neutral": does not; shows what extra tooling costs.

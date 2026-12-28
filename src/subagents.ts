@@ -66,7 +66,7 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 /* ------------------------------------------------------------------ isolated copies */
 
 /** Never copied to a helper and never taken back from one: harness state, secrets, installed packages. */
-const PATHS = [".", ":(exclude).myelin", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/node_modules"];
+const PATHS = [".", ":(exclude).meelin", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/node_modules"];
 
 async function git(cwd: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
   // Repository hooks must not run for our internal checkouts.
@@ -83,11 +83,11 @@ async function snapshot(cwd: string, tmp: string): Promise<string> {
   const index = join(tmp, "index");
   const own = resolve(cwd, (await git(cwd, ["rev-parse", "--git-path", "index"])).trim());
   if (existsSync(own)) cpSync(own, index); // keeps git's file stats: only changed files are hashed
-  const id = { GIT_AUTHOR_NAME: "myelin", GIT_AUTHOR_EMAIL: "myelin@localhost", GIT_COMMITTER_NAME: "myelin", GIT_COMMITTER_EMAIL: "myelin@localhost" };
+  const id = { GIT_AUTHOR_NAME: "meelin", GIT_AUTHOR_EMAIL: "meelin@localhost", GIT_COMMITTER_NAME: "meelin", GIT_COMMITTER_EMAIL: "meelin@localhost" };
   const env = { ...id, GIT_INDEX_FILE: index };
   await git(cwd, ["add", "-A", "--", ...PATHS], { env });
   const tree = (await git(cwd, ["write-tree"], { env })).trim();
-  return (await git(cwd, ["commit-tree", tree, "-m", "myelin helper snapshot"], { env })).trim();
+  return (await git(cwd, ["commit-tree", tree, "-m", "meelin helper snapshot"], { env })).trim();
 }
 
 async function checkout(cwd: string, dir: string, commit: string) {
@@ -120,7 +120,7 @@ export async function runSubagents(env: ToolEnv, tasks: SubTask[]): Promise<stri
   const { runAgent } = await import("./agent");
   const progress = (n: number, state: string, detail = "") =>
     env.send?.({ type: "CUSTOM", name: "subagent", value: { n: n + 1, total: tasks.length, title: tasks[n].title, state, detail } });
-  const tmp = writers ? realpathSync(mkdtempSync(join(tmpdir(), "myelin-sub-"))) : "";
+  const tmp = writers ? realpathSync(mkdtempSync(join(tmpdir(), "meelin-sub-"))) : "";
   const gitKey = `git:${cwd}`;
 
   try {

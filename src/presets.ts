@@ -2,7 +2,7 @@ import type { ProviderConfig } from "./config";
 
 /**
  * Provider presets. Anything OpenAI- or Anthropic-compatible works even if not listed:
- *   myelin providers add my-gw --kind openai --base-url https://gw.example.com/v1 --key-env GW_KEY
+ *   meelin providers add my-gw --kind openai --base-url https://gw.example.com/v1 --key-env GW_KEY
  * `${VAR}` / `${VAR:-default}` in baseUrl are expanded from the environment at call time.
  */
 export interface Preset extends ProviderConfig {

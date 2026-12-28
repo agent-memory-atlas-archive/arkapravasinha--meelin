@@ -1,5 +1,5 @@
 /**
- * Evolve: the self-improvement sweep (runs nightly in `serve`, or `myelin evolve`).
+ * Evolve: the self-improvement sweep (runs nightly in `serve`, or `meelin evolve`).
  *  1. Reflect any un-reflected sessions (memories, skills, tool ideas).
  *  2. Mine repeated bash command sequences across sessions → "Forge tool" cards.
  *  3. Decay stale, never-recalled memories; prune very weak ones.

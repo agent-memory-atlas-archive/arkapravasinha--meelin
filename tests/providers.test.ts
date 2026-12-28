@@ -99,7 +99,7 @@ describe("wire behaviour", () => {
   test("failures explain themselves: error inside a 200, a web page, a missing key, a dead server", async () => {
     serve(() => Response.json({ error: { message: "model gone", code: 404 } })); await expect(chat(model("openai"), hi)).rejects.toThrow(/404.*model gone/);
     serve(() => new Response("<html>")); await expect(chat(model("openai"), hi)).rejects.toThrow(/base URL/);
-    serve(() => new Response("no", { status: 401 })); await expect(chat(model("openai", { apiKeyEnv: "MYELIN_TEST_NO_KEY" }), hi)).rejects.toThrow(/\$MYELIN_TEST_NO_KEY is not set/);
+    serve(() => new Response("no", { status: 401 })); await expect(chat(model("openai", { apiKeyEnv: "MEELIN_TEST_NO_KEY" }), hi)).rejects.toThrow(/\$MEELIN_TEST_NO_KEY is not set/);
     await expect(chat(model("openai", { baseUrl: "http://127.0.0.1:1" }), hi)).rejects.toThrow(/Cannot reach http:\/\/127.0.0.1:1/);
   });
   test("a rate limit waits as long as the server asks", async () => {
@@ -120,7 +120,7 @@ describe("switching", () => {
     expect(() => saveConfig(ctx, next({ planner: "ollama/y" }), "t")).not.toThrow();
   });
   test("saving in an untrusted workspace keeps the ignored settings in its file", () => {
-    const root = makeCtx().root, f = join(root, ".myelin", "config.json");
+    const root = makeCtx().root, f = join(root, ".meelin", "config.json");
     writeFileSync(f, JSON.stringify({ providers: { gw: { kind: "openai", baseUrl: "https://gw" } } }));
     const ctx = loadCtx(root); expect(ctx.layers!.ignored).toContain("providers.gw");
     saveConfig(ctx, { ...structuredClone(ctx.config), models: { ...ctx.config.models, coder: "ollama/x" } }, "t");
@@ -163,10 +163,10 @@ describe("switching", () => {
 });
 
 describe("command line", () => {
-  const cli = (root: string, home: string, ...a: string[]) => { const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli.ts"), ...a], { cwd: root, env: { ...process.env, MYELIN_HOME: home } }); return { out: r.stdout.toString() + r.stderr.toString(), code: r.exitCode }; };
+  const cli = (root: string, home: string, ...a: string[]) => { const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli.ts"), ...a], { cwd: root, env: { ...process.env, MEELIN_HOME: home } }); return { out: r.stdout.toString() + r.stderr.toString(), code: r.exitCode }; };
   test("use / providers add work in a fresh workspace and refuse nonsense", () => {
-    const root = makeCtx().root, home = mkdtempSync(join(tmpdir(), "myelin-home-"));
-    const models = () => loadJson(join(root, ".myelin/config.json")).models;
+    const root = makeCtx().root, home = mkdtempSync(join(tmpdir(), "meelin-home-"));
+    const models = () => loadJson(join(root, ".meelin/config.json")).models;
     expect(cli(root, home, "use", "gw/x").out).toMatch(/Unknown provider "gw"/);
     expect(cli(root, home, "providers", "add", "gw", "--base-url", "http://127.0.0.1:1/v1").code).toBe(0);
     expect(loadJson(join(home, "config.json")).providers.gw.kind).toBe("openai");

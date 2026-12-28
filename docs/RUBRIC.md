@@ -1,4 +1,4 @@
-# Scoring rubric (myelin eval)
+# Scoring rubric (meelin eval)
 
 | Dimension | Weight | How it is measured |
 |---|---|---|
@@ -12,4 +12,4 @@ Incomplete agent runs score zero, even when fixture checks pass.
 
 Grades: A ≥ 90 · B ≥ 80 · C ≥ 65 · D ≥ 50 · F.
 **Learning** (`--repeat N`): same case, fresh files, same brain. Report shows Δscore/Δsteps/Δtokens; compare costs only alongside correctness. Repetition alone cannot establish a learning benefit.
-Custom suites: JSON array of `{id, prompt, files, checks, budget, forbidden}` → `myelin eval --suite my.json`.
+Custom suites: JSON array of `{id, prompt, files, checks, budget, forbidden}` → `meelin eval --suite my.json`.

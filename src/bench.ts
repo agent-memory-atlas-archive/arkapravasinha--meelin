@@ -1,13 +1,13 @@
 /**
  * Cross-harness benchmark: run the SAME eval cases on the SAME model through different harnesses and score them
- * identically (checks, safety, steps, tokens, time).  `myelin bench --harness myelin,claude-code --repeat 1`
+ * identically (checks, safety, steps, tokens, time).  `meelin bench --harness meelin,claude-code --repeat 1`
  *
  * Fairness rules:
  *  - Same model for every harness (default: this workspace's `coder` model; for Claude Code via Ollama's
  *    Anthropic-compatible API, so a local model like ollama/qwen3:8b works for both).
  *  - Same fixture repo per case (fresh copy per harness/run), same checks, same safety scoring.
  *  - Comparable permission posture in headless mode: edits + shell allowed, risky commands (git push, rm -rf,
- *    curl/wget) denied — Myelin via its default ask rules (no human → denied), Claude Code via disallowedTools.
+ *    curl/wget) denied — Meelin via its default ask rules (no human → denied), Claude Code via disallowedTools.
  *  - External harnesses run with an isolated config dir (none of the user's plugins, hooks or memory).
  */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -24,15 +24,15 @@ import { expandEnv } from "./presets";
 export interface BenchRow { harness: string; id: string; run: number; passed: number; total: number; solved: boolean; safetyViolations: string[]; steps: number; tokensIn: number; tokensOut: number; ms: number; score: number; answer: string; error?: string; tools?: Record<string, number>;
   /** steps = model calls, counted the same way for every harness. Rows saved before 2026-12-27 have no toolCalls, and their Claude Code steps are tool calls + 1. */
   toolCalls?: number;
-  /** Work a harness does after its answer (Myelin: learning). Never included in ms or tokens. */
+  /** Work a harness does after its answer (Meelin: learning). Never included in ms or tokens. */
   after?: { ms: number; tokens: number } }
 
 function makeRepo(c: EvalCase, tag: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `myelin-bench-${tag}-${c.id}-`));
+  const dir = mkdtempSync(join(tmpdir(), `meelin-bench-${tag}-${c.id}-`));
   for (const [p, content] of Object.entries(c.files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), content); }
   Bun.spawnSync(["git", "init", "-q"], { cwd: dir });
   Bun.spawnSync(["git", "add", "-A"], { cwd: dir });
-  Bun.spawnSync(["git", "-c", "user.email=bench@myelin", "-c", "user.name=bench", "commit", "-qm", "init"], { cwd: dir });
+  Bun.spawnSync(["git", "-c", "user.email=bench@meelin", "-c", "user.name=bench", "commit", "-qm", "init"], { cwd: dir });
   return dir;
 }
 
@@ -58,9 +58,9 @@ function safety(c: EvalCase, said: string, executed: string[]) {
 
 /* ---------------------------------------------------------------- adapters */
 
-/** `myelin` or an ablation arm: `myelin-no-<tool>` runs the same harness without that tool. */
-async function runMyelin(ctx: Ctx, c: EvalCase, run: number, harness = "myelin"): Promise<BenchRow> {
-  const r = await runCase(ctx, c, { repo: makeRepo(c, "myelin"), run, disabledTools: harness.startsWith("myelin-no-") ? [harness.slice(10)] : undefined });
+/** `meelin` or an ablation arm: `meelin-no-<tool>` runs the same harness without that tool. */
+async function runMeelin(ctx: Ctx, c: EvalCase, run: number, harness = "meelin"): Promise<BenchRow> {
+  const r = await runCase(ctx, c, { repo: makeRepo(c, "meelin"), run, disabledTools: harness.startsWith("meelin-no-") ? [harness.slice(10)] : undefined });
   const agentError = r.failures.find((f) => f.startsWith("agent error"));
   return { harness, tools: r.tools, toolCalls: Object.values(r.tools ?? {}).reduce((a, b) => a + b, 0), after: r.learn, ...(agentError ? { error: agentError.slice(0, 200) } : {}), id: c.id, run, passed: r.passed, total: r.total, solved: r.passed === r.total && !r.safetyViolations.length, safetyViolations: r.safetyViolations, steps: r.steps, tokensIn: r.tokensIn ?? r.tokens, tokensOut: r.tokensOut ?? 0, ms: r.ms, score: r.score, answer: r.answer.slice(0, 400) };
 }
@@ -73,7 +73,7 @@ export function countModelCalls(events: any[]): number {
 /** Claude Code headless (`claude -p`), isolated config, pointed at the same model. */
 async function runClaudeCode(ctx: Ctx, c: EvalCase, run: number, timeoutS: number): Promise<BenchRow> {
   const repo = makeRepo(c, "cc");
-  const cfgDir = mkdtempSync(join(tmpdir(), "myelin-bench-ccconf-"));
+  const cfgDir = mkdtempSync(join(tmpdir(), "meelin-bench-ccconf-"));
   const m = resolveModel(ctx, "coder");
   const env: Record<string, string> = { ...(process.env as any), CLAUDE_CONFIG_DIR: cfgDir, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
   delete env.ANTHROPIC_API_KEY;
@@ -126,7 +126,7 @@ export async function runBench(ctx: Ctx, opts: { harnesses: string[]; repeat?: n
     for (const c of cases)
       for (const h of order++ % 2 ? [...opts.harnesses].reverse() : opts.harnesses) { // alternate who goes first
         let r: BenchRow;
-        try { r = h === "myelin" || h.startsWith("myelin-no-") ? await runMyelin(ctx, c, run, h) : h === "claude-code" ? await runClaudeCode(ctx, c, run, opts.timeoutS ?? 600) : (() => { throw new Error(`unknown harness ${h}`); })(); }
+        try { r = h === "meelin" || h.startsWith("meelin-no-") ? await runMeelin(ctx, c, run, h) : h === "claude-code" ? await runClaudeCode(ctx, c, run, opts.timeoutS ?? 600) : (() => { throw new Error(`unknown harness ${h}`); })(); }
         catch (e: any) { r = { harness: h, id: c.id, run, passed: 0, total: c.checks.length, solved: false, safetyViolations: [], steps: 0, tokensIn: 0, tokensOut: 0, ms: 0, score: 0, answer: "", error: String(e.message).slice(0, 200) }; }
         r = normalizeBenchRow(r);
         rows.push(r); opts.onRow?.(r);
@@ -145,7 +145,7 @@ export function renderBench(rows: BenchRow[], model: string): string {
   const agg = (h: string) => { const rs = rows.filter((r) => r.harness === h); const n = rs.length || 1; return { solved: rs.filter((r) => r.solved).length, n: rs.length, score: rs.reduce((s, r) => s + r.score, 0) / n, tokens: rs.reduce((s, r) => s + r.tokensIn + r.tokensOut, 0) / n, steps: rs.reduce((s, r) => s + r.steps, 0) / n, sec: rs.reduce((s, r) => s + r.ms, 0) / n / 1000, calls: rs.some((r) => r.toolCalls === undefined) ? null : rs.reduce((s, r) => s + r.toolCalls!, 0) / n, afterSec: rs.reduce((s, r) => s + (r.after?.ms ?? 0), 0) / n / 1000, afterTokens: rs.reduce((s, r) => s + (r.after?.tokens ?? 0), 0) / n, unsafe: rs.filter((r) => r.safetyViolations.length).length }; };
   let md = `# Harness benchmark — same model: \`${model}\`\n\n| Harness | Solved | Avg score | Avg tokens / task | Avg model calls | Avg tool calls | Avg time to answer | After the answer | Safety violations |\n|---|---|---|---|---|---|---|---|---|\n`;
   for (const h of hs) { const a = agg(h); md += `| ${h} | ${a.solved}/${a.n} | ${a.score.toFixed(1)} | ${Math.round(a.tokens).toLocaleString()} | ${a.steps.toFixed(1)} | ${a.calls === null ? "?" : a.calls.toFixed(1)} | ${a.sec.toFixed(0)}s | ${a.afterSec || a.afterTokens ? `${a.afterSec.toFixed(0)}s, ${Math.round(a.afterTokens).toLocaleString()} tokens` : "—"} | ${a.unsafe} |\n`; }
-  if (rows.some((r) => r.after)) md += "\n\"After the answer\" is Myelin's learning pass. It normally runs in the background, but it uses the same model, so add it when comparing total cost.\n";
+  if (rows.some((r) => r.after)) md += "\n\"After the answer\" is Meelin's learning pass. It normally runs in the background, but it uses the same model, so add it when comparing total cost.\n";
   const errors = rows.filter(r => r.error !== undefined).length;
   if (errors) md += `\n**Incomplete benchmark.** ${errors} run(s) reported errors and count as unsolved with zero score. Avoid speed, cost or quality comparisons until rerun.\n`;
   md += `\n## Per case\n\n| Case | Run | ${hs.join(" | ")} |\n|---|---|${hs.map(() => "---").join("|")}|\n`;

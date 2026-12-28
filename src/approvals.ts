@@ -2,7 +2,7 @@
  * Human-in-the-loop permission engine.
  * Rules look like Claude Code permissions:  "bash:git push*", "edit_file:src/**", "forge_tool", "*".
  * Order: deny → readonly ceiling → ask → allow → mode default.  Pending requests block the run until a human decides
- * (dashboard, CLI `myelin approve <id>`, AG-UI client) or the timeout expires (→ denied).
+ * (dashboard, CLI `meelin approve <id>`, AG-UI client) or the timeout expires (→ denied).
  */
 import { posix } from "node:path";
 import type { Ctx } from "./config";
@@ -37,9 +37,9 @@ export function matches(rule: string, tool: string, args: any): boolean {
 
 /** Non-overridable: agents may never reach the harness's own state (brain, approvals, tokens, config). */
 export const HARD_DENY = [
-  "bash:*brain.db*", "bash:*.myelin/*", "bash:*.myelin", "bash:*.config/myelin*", "bash:*myelin*approve*", "bash:*/api/approvals*",
-  "bash:*.myelin\\*", "bash:*AppData*myelin*", "process_start:*AppData*myelin*",
-  "process_start:*brain.db*", "process_start:*.myelin*", "process_start:*.config/myelin*",
+  "bash:*brain.db*", "bash:*.meelin/*", "bash:*.meelin", "bash:*.config/meelin*", "bash:*meelin*approve*", "bash:*/api/approvals*",
+  "bash:*.meelin\\*", "bash:*AppData*meelin*", "process_start:*AppData*meelin*",
+  "process_start:*brain.db*", "process_start:*.meelin*", "process_start:*.config/meelin*",
 ];
 
 export function decide(ctx: Ctx, tool: Tool, args: any): { decision: Decision; rule?: string } {

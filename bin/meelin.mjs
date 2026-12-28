@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Starts Myelin on Bun. npm installs Bun together with this package, so Node is only needed for this file.
+// Starts Meelin on Bun. npm installs Bun together with this package, so Node is only needed for this file.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";

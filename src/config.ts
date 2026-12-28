@@ -41,12 +41,12 @@ export interface Config {
   workers: { concurrency: number; pollMs: number; maxReviewRounds: number; useWorktrees: boolean; humanReview: boolean };
   agent: { maxSteps: number; recallK: number; searchK: number; verify?: string; verifyRounds?: number; /** Helpers (`delegate`) working at once. */ parallel?: number; /** Tool names agents never see. */ disabledTools?: string[] };
   /**
-   * home: where this workspace's brain lives ("workspace" = .myelin/brain.db, "global" = your Myelin home, outside the repo).
+   * home: where this workspace's brain lives ("workspace" = .meelin/brain.db, "global" = your Meelin home, outside the repo).
    * connect: other brains searched read-only alongside this one: registered workspace names/ids, or "@name" shared brains.
    * searchAlways: every agent turn and every search also queries the global + connected brains.
    */
   brain: { home: "workspace" | "global"; connect: string[]; searchAlways: boolean }; // verify: auto | off | <command>
-  /** AGENTS.md upkeep (src/agentsmd.ts). auto: refresh facts in files that carry Myelin's block; review: only show what is out of date. */
+  /** AGENTS.md upkeep (src/agentsmd.ts). auto: refresh facts in files that carry Meelin's block; review: only show what is out of date. */
   agentsMd: { mode: "auto" | "review" | "off"; /** Reference files (docs/agents/) for folders with at least minFiles code files. */ references: boolean; minFiles: number };
   forge: { autoApproveReadonly: boolean; autoApproveSkills: boolean; sandbox: boolean; disableBelowSuccess: number };
   index: { maxFileBytes: number; ignore: string[] };
@@ -96,7 +96,7 @@ export const DEFAULT_CONFIG: Config = {
   forge: { autoApproveReadonly: true, autoApproveSkills: true, sandbox: true, disableBelowSuccess: 0.5 },
   index: {
     maxFileBytes: 400_000,
-    ignore: ["node_modules", ".git", "dist", "build", ".next", "target", "vendor", ".myelin", "__pycache__", ".venv", "coverage"],
+    ignore: ["node_modules", ".git", "dist", "build", ".next", "target", "vendor", ".meelin", "__pycache__", ".venv", "coverage"],
   },
   connectors: { syncEveryMin: 15 },
   server: { port: 7777 },
@@ -104,9 +104,9 @@ export const DEFAULT_CONFIG: Config = {
 
 export interface Ctx {
   root: string;
-  dir: string; // .myelin
+  dir: string; // .meelin
   config: Config;
-  /** Layering info: DEFAULT ← global (~/.config/myelin) ← workspace (.myelin), with untrusted workspace keys dropped. */
+  /** Layering info: DEFAULT ← global (~/.config/meelin) ← workspace (.meelin), with untrusted workspace keys dropped. */
   layers?: { globalDir: string; global: any; workspace: any; trusted: boolean; ignored: string[] };
 }
 
@@ -123,16 +123,16 @@ function deepMerge<T>(base: T, over: any): T {
 export function findRoot(start = process.cwd()): string {
   let dir = resolve(start);
   while (true) {
-    if (existsSync(join(dir, ".myelin")) || existsSync(join(dir, ".git"))) return dir;
+    if (existsSync(join(dir, ".meelin")) || existsSync(join(dir, ".git"))) return dir;
     const parent = resolve(dir, "..");
     if (parent === dir) return resolve(start);
     dir = parent;
   }
 }
 
-/** Per-user home for global config, global brain and tokens. MYELIN_HOME overrides (tests, portable installs). */
+/** Per-user home for global config, global brain and tokens. MEELIN_HOME overrides (tests, portable installs). */
 export function globalDir(): string {
-  const d = process.env.MYELIN_HOME ?? (process.platform === "win32" ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "myelin") : join(homedir(), ".config", "myelin"));
+  const d = process.env.MEELIN_HOME ?? (process.platform === "win32" ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "meelin") : join(homedir(), ".config", "meelin"));
   mkdirSync(d, { recursive: true, mode: 0o700 });
   return d;
 }
@@ -188,7 +188,7 @@ export function computeConfig(root: string, global: any, workspace: any) {
 }
 
 export function loadCtx(root = findRoot()): Ctx {
-  const dir = join(root, ".myelin");
+  const dir = join(root, ".meelin");
   mkdirSync(dir, { recursive: true });
   const gdir = globalDir();
   const global = readJson(join(gdir, "config.json"));
@@ -216,7 +216,7 @@ export function trustWorkspace(root: string, trust = true) {
 
 const mtimes = (ctx: Ctx) => [join(globalDir(), "config.json"), join(ctx.dir, "config.json")].map((f) => { try { return statSync(f).mtimeMs; } catch { return 0; } }).join();
 const seen = new WeakMap<Ctx, string>();
-/** Pick up edits made by another process (`myelin use` while `myelin serve` runs). A half-written file keeps the old config. */
+/** Pick up edits made by another process (`meelin use` while `meelin serve` runs). A half-written file keeps the old config. */
 export function reloadIfChanged(ctx: Ctx): boolean {
   const now = mtimes(ctx), was = seen.get(ctx);
   if (was === now) return false;

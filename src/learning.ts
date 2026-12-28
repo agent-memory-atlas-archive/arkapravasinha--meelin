@@ -1,6 +1,6 @@
 /**
- * Makes self-improvement visible: what Myelin learned, from where, what it changed about itself, and whether
- * it is getting better. Feeds the dashboard's Learning page and `myelin learn`.
+ * Makes self-improvement visible: what Meelin learned, from where, what it changed about itself, and whether
+ * it is getting better. Feeds the dashboard's Learning page and `meelin learn`.
  */
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";

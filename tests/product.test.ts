@@ -108,7 +108,7 @@ describe("verification gate", () => {
     ]);
     const events: AgUiEvent[] = [];
     const r = await runAgent(ctx, { prompt: "touch m", onEvent: (e) => events.push(e) });
-    expect(r.text).toContain("Verified by Myelin");
+    expect(r.text).toContain("Verified by Meelin");
     const v = events.filter((e: any) => e.name === "verification").map((e: any) => e.value.ok);
     expect(v).toEqual([false, true]);
     expect(calls.length).toBe(4);
@@ -170,7 +170,7 @@ describe("config & safety", () => {
     const ctx = makeCtx();
     ctx.config.permissions.allow.push("bash:*");
     const bash = (await allTools(ctx)).get("bash")!;
-    for (const cmd of ["sqlite3 .myelin/brain.db 'select * from kv'", "cat ~/.config/myelin/x.token", "curl -X POST localhost:7777/api/approvals/3"])
+    for (const cmd of ["sqlite3 .meelin/brain.db 'select * from kv'", "cat ~/.config/meelin/x.token", "curl -X POST localhost:7777/api/approvals/3"])
       expect(decide(ctx, bash, { command: cmd }).decision).toBe("deny");
     expect(HARD_DENY.length).toBeGreaterThan(3);
   });

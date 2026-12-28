@@ -1,5 +1,5 @@
 /**
- * MCP client + registry. Myelin connects to external MCP servers and exposes their tools to agents as
+ * MCP client + registry. Meelin connects to external MCP servers and exposes their tools to agents as
  * `mcp__<server>__<tool>` (behind the permission engine: `mcp__*` is an ask rule by default).
  *
  * Transports: stdio · streamable HTTP · legacy HTTP+SSE (auto-fallback).
@@ -38,7 +38,7 @@ export interface McpServerConfig {
 }
 
 const PROTOCOL = "2025-06-18";
-const CLIENT_INFO = { name: "myelin", version: pkg.version };
+const CLIENT_INFO = { name: "meelin", version: pkg.version };
 
 /* ================================================================== connections */
 
@@ -183,7 +183,7 @@ export class McpConnection {
       await handleUnauthorized(this.name, this.cfg, r, { interactive: !!this.opts.interactive, opener: this.opts.opener, fetch: this.f });
       return this.postHttp(msg, true);
     }
-    if (r.status === 401) throw new McpAuthRequired(this.name, `${this.name}: unauthorized — run: myelin mcp login ${this.name}`);
+    if (r.status === 401) throw new McpAuthRequired(this.name, `${this.name}: unauthorized — run: meelin mcp login ${this.name}`);
     if ((r.status === 404 || r.status === 405 || r.status === 400) && msg.method === "initialize" && !this.sessionId) {
       const e: any = new Error(`${this.name}: streamable HTTP not supported (${r.status})`); e.fallbackSse = true; throw e;
     }
@@ -209,7 +209,7 @@ export class McpConnection {
     const url = expandRefs(this.cfg.url!);
     this.sseAbort = new AbortController();
     const r = await this.f(url, { headers: { accept: "text/event-stream", ...(await this.headers()) }, signal: this.sseAbort.signal });
-    if (r.status === 401 && retried) throw new McpAuthRequired(this.name, `${this.name}: unauthorized — run: myelin mcp login ${this.name}`);
+    if (r.status === 401 && retried) throw new McpAuthRequired(this.name, `${this.name}: unauthorized — run: meelin mcp login ${this.name}`);
     if (r.status === 401) { await handleUnauthorized(this.name, this.cfg, r, { interactive: !!this.opts.interactive, opener: this.opts.opener, fetch: this.f }); return this.startSse(true); }
     if (!r.ok || !r.body) throw new Error(`${this.name}: SSE connect failed (${r.status})`);
     let gotEndpoint: (v?: unknown) => void; const ready = new Promise((res) => (gotEndpoint = res));
@@ -296,11 +296,11 @@ async function freshToken(name: string, t: TokenSet, o: AuthOpts): Promise<strin
 }
 
 async function handleUnauthorized(name: string, cfg: McpServerConfig, r: Response, o: AuthOpts) {
-  if (cfg.auth?.type === "bearer") throw new McpAuthRequired(name, `${name}: bearer token rejected (401) — update it: myelin mcp secret set mcp.${name}.token`);
+  if (cfg.auth?.type === "bearer") throw new McpAuthRequired(name, `${name}: bearer token rejected (401) — update it: meelin mcp secret set mcp.${name}.token`);
   if (cfg.auth?.type === "client_credentials") { await clientCredentials(name, cfg, o); return; }
   const stored = storedToken(name, cfg);
   if (stored?.refresh_token && stored.expires_at) { stored.expires_at = 0; const t = await freshToken(name, stored, o); if (t !== stored.access_token) return; }
-  if (!o.interactive) throw new McpAuthRequired(name, `${name} needs you to sign in — run: myelin mcp login ${name} (or use Settings → MCP in the dashboard)`);
+  if (!o.interactive) throw new McpAuthRequired(name, `${name} needs you to sign in — run: meelin mcp login ${name} (or use Settings → MCP in the dashboard)`);
   await oauthLogin(name, cfg, o, r.headers.get("www-authenticate") ?? "");
 }
 
@@ -348,7 +348,7 @@ export async function oauthLogin(name: string, cfg: McpServerConfig, o: Partial<
     if (q.get("state") !== state) { rejectCode(new Error("OAuth state mismatch")); return new Response("State mismatch. You can close this tab.", { status: 400 }); }
     if (q.get("error")) { rejectCode(new Error(`OAuth error: ${q.get("error")} ${q.get("error_description") ?? ""}`)); return new Response("Sign-in failed. You can close this tab."); }
     resolveCode(q.get("code") ?? "");
-    return new Response("<html><body style='font:15px system-ui;padding:40px'>Myelin is connected. You can close this tab.</body></html>", { headers: { "content-type": "text/html" } });
+    return new Response("<html><body style='font:15px system-ui;padding:40px'>Meelin is connected. You can close this tab.</body></html>", { headers: { "content-type": "text/html" } });
   };
   try { srv = Bun.serve({ hostname: "127.0.0.1", port: wantPort, fetch: handler }); } catch { srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler }); }
   const redirect = `http://127.0.0.1:${srv.port}/callback`;
@@ -356,8 +356,8 @@ export async function oauthLogin(name: string, cfg: McpServerConfig, o: Partial<
     let clientId = cfg.auth?.clientId ? expandRefs(cfg.auth.clientId) : prev?.redirect === redirect ? prev.client_id : undefined;
     let clientSecret = cfg.auth?.clientSecret ? expandRefs(cfg.auth.clientSecret) : prev?.redirect === redirect ? prev.client_secret : undefined;
     if (!clientId) {
-      if (!meta.registration_endpoint) throw new Error(`${name}: server has no dynamic client registration; set auth.clientId (myelin mcp add … --client-id)`);
-      const r = await f(meta.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Myelin", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }) });
+      if (!meta.registration_endpoint) throw new Error(`${name}: server has no dynamic client registration; set auth.clientId (meelin mcp add … --client-id)`);
+      const r = await f(meta.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Meelin", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }) });
       if (!r.ok) throw new Error(`${name}: client registration failed (${r.status})`);
       const j: any = await r.json();
       clientId = j.client_id; clientSecret = j.client_secret;
@@ -574,7 +574,7 @@ export function normalizeServer(name: string, raw: any, source: string): { confi
   const ref = (key: string, value: string) => {
     const v = String(value);
     const conv = v.replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${$1}"); // VS Code ${env:X}
-    if (/\$\{input:[^}]+\}/.test(conv)) { notes.push(`${key}: VS Code prompts for this value — set it with: myelin mcp secret set mcp.${name}.${key}`); return `\${secret:mcp.${name}.${key}}`; }
+    if (/\$\{input:[^}]+\}/.test(conv)) { notes.push(`${key}: VS Code prompts for this value — set it with: meelin mcp secret set mcp.${name}.${key}`); return `\${secret:mcp.${name}.${key}}`; }
     if (looksSecret(key, conv)) { secrets[`mcp.${name}.${key}`] = conv; return `\${secret:mcp.${name}.${key}}`; }
     return conv;
   };
@@ -602,15 +602,15 @@ export function normalizeServer(name: string, raw: any, source: string): { confi
       if (k.toLowerCase() === "authorization" && /^bearer\s+/i.test(s)) {
         const tok = s.replace(/^bearer\s+/i, "");
         cfg.auth = { type: "bearer", token: tok.startsWith("${") ? tok.replace(/\$\{env:/, "${") : (secrets[`mcp.${name}.token`] = tok, `\${secret:mcp.${name}.token}`) };
-        if (/\$\{input:/.test(tok)) { notes.push(`token: VS Code prompts for it — set: myelin mcp secret set mcp.${name}.token`); cfg.auth.token = `\${secret:mcp.${name}.token}`; delete secrets[`mcp.${name}.token`]; }
+        if (/\$\{input:/.test(tok)) { notes.push(`token: VS Code prompts for it — set: meelin mcp secret set mcp.${name}.token`); cfg.auth.token = `\${secret:mcp.${name}.token}`; delete secrets[`mcp.${name}.token`]; }
         continue;
       }
       (cfg.headers ??= {})[k] = ref(k, s);
     }
     if (raw.bearer_token_env_var) cfg.auth = { type: "bearer", token: `\${${raw.bearer_token_env_var}}` };
     if (raw.oauth?.clientId || raw.oauth?.client_id) cfg.auth = { type: "oauth", clientId: raw.oauth.clientId ?? raw.oauth.client_id, callbackPort: raw.oauth.callbackPort };
-    if (raw.authProviderType === "google_credentials" || raw.authProviderType === "service_account_impersonation") notes.push(`uses Google ${raw.authProviderType} auth — set a bearer token: myelin mcp add ${name} --url … --bearer-env GOOGLE_TOKEN`);
-    if (!cfg.auth) notes.push("if this server requires sign-in, Myelin will run the OAuth flow on first connect (myelin mcp login " + name + ")");
+    if (raw.authProviderType === "google_credentials" || raw.authProviderType === "service_account_impersonation") notes.push(`uses Google ${raw.authProviderType} auth — set a bearer token: meelin mcp add ${name} --url … --bearer-env GOOGLE_TOKEN`);
+    if (!cfg.auth) notes.push("if this server requires sign-in, Meelin will run the OAuth flow on first connect (meelin mcp login " + name + ")");
   }
   if (raw.timeout) cfg.timeoutSec = Math.round(Number(raw.timeout) / (raw.timeout > 1000 ? 1000 : 1));
   if (raw.startup_timeout_sec || raw.tool_timeout_sec) cfg.timeoutSec = Number(raw.tool_timeout_sec ?? raw.startup_timeout_sec);

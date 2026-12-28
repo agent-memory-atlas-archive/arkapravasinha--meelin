@@ -30,54 +30,54 @@ const c = {
   y: (s: string) => `\x1b[33m${s}\x1b[0m`, r: (s: string) => `\x1b[31m${s}\x1b[0m`, m: (s: string) => `\x1b[35m${s}\x1b[0m`, cy: (s: string) => `\x1b[36m${s}\x1b[0m`,
 };
 
-const HELP = `${c.b("myelin")} ${VERSION} — fast, open, self-improving coding harness
+const HELP = `${c.b("meelin")} ${VERSION} — fast, open, self-improving coding harness
 
 ${c.b("Start")}
-  myelin setup                    interactive: connect model providers, index, notifications
-  myelin doctor                   check runtime, providers, sandbox, git, connectors
-  myelin serve [--port N]         dashboard for this workspace + workers + background learning (AG-UI at /agui)
-  myelin serve --global           one dashboard for every workspace (switcher; each keeps its own board/brain/jobs)
+  meelin setup                    interactive: connect model providers, index, notifications
+  meelin doctor                   check runtime, providers, sandbox, git, connectors
+  meelin serve [--port N]         dashboard for this workspace + workers + background learning (AG-UI at /agui)
+  meelin serve --global           one dashboard for every workspace (switcher; each keeps its own board/brain/jobs)
 
 ${c.b("Workspaces & brains")}
-  myelin workspace [list|add <path>|rm <name>|rename <name> <new>]
-  myelin brain                    where this brain lives + connected brains
-  myelin brain move global|workspace   keep learning outside the repo (or back)
-  myelin brain connect <ws|@team> [--global]   search another brain read-only (or a shared @brain)
-  myelin brain new @team          create a shared brain · memory share <id> @team|global
-  myelin brain search <query>     search this + global + connected brains
+  meelin workspace [list|add <path>|rm <name>|rename <name> <new>]
+  meelin brain                    where this brain lives + connected brains
+  meelin brain move global|workspace   keep learning outside the repo (or back)
+  meelin brain connect <ws|@team> [--global]   search another brain read-only (or a shared @brain)
+  meelin brain new @team          create a shared brain · memory share <id> @team|global
+  meelin brain search <query>     search this + global + connected brains
 
 ${c.b("Work")}
-  myelin                          interactive chat in this repo (alias: chat)
-  myelin run "<prompt>" [--role coder|planner|reviewer]
-  myelin task add "<title>" [--body ..] [--todo]     task ls [status]   task show <id>   task move <id> <status>
-  myelin work [--concurrency N]   process todo tasks now (planner → coder → reviewer)
-  myelin approvals | approve <id> [note] | deny <id> [note]
+  meelin                          interactive chat in this repo (alias: chat)
+  meelin run "<prompt>" [--role coder|planner|reviewer]
+  meelin task add "<title>" [--body ..] [--todo]     task ls [status]   task show <id>   task move <id> <status>
+  meelin work [--concurrency N]   process todo tasks now (planner → coder → reviewer)
+  meelin approvals | approve <id> [note] | deny <id> [note]
 
 ${c.b("Brain")}
-  myelin index                    incremental code index        myelin search "<query>"
-  myelin graph callers <fn>       who calls it (also: callees, impact, deps, defs, unused <path>)
-  myelin recall "<query>"         myelin memory ls|add <kind> <text>|forget <id>|export
-  myelin sync [jira|email|meetings]   myelin study [--all]   myelin reflect   myelin evolve
+  meelin index                    incremental code index        meelin search "<query>"
+  meelin graph callers <fn>       who calls it (also: callees, impact, deps, defs, unused <path>)
+  meelin recall "<query>"         meelin memory ls|add <kind> <text>|forget <id>|export
+  meelin sync [jira|email|meetings]   meelin study [--all]   meelin reflect   meelin evolve
 
 ${c.b("Self-improvement")}
-  myelin forge ls|approve <tool>|reject <tool>|rollback <tool>     myelin skills
-  myelin trace <sessionId> | trace stats     myelin tune show|reset
-  myelin eval [--repeat N] [--only id] [--suite file.json]
+  meelin forge ls|approve <tool>|reject <tool>|rollback <tool>     meelin skills
+  meelin trace <sessionId> | trace stats     meelin tune show|reset
+  meelin eval [--repeat N] [--only id] [--suite file.json]
 
 ${c.b("Providers")}
-  myelin providers [list]         presets + detected
-  myelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD]
-  myelin providers rm <name>                  providers are saved for you (all workspaces); --workspace for this repo only
-  myelin providers test [provider/model]      myelin models <provider>
-  myelin use <provider/model>                 switch every role · use <role> <provider/model> for one · use embedder off
+  meelin providers [list]         presets + detected
+  meelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD]
+  meelin providers rm <name>                  providers are saved for you (all workspaces); --workspace for this repo only
+  meelin providers test [provider/model]      meelin models <provider>
+  meelin use <provider/model>                 switch every role · use <role> <provider/model> for one · use embedder off
   (in chat: /model <provider/model> switches this conversation)
 
 ${c.b("Integrations")}
-  myelin mcp                      MCP server on stdio (claude mcp add myelin -- myelin mcp)
-  myelin mcp list|test|enable|disable|rm|login|logout <name>     MCP servers your agents can use
-  myelin mcp add <name> --url URL [--oauth|--bearer-env VAR]     or: mcp add <name> -- <command> [args]
-  myelin mcp import [--apply]     bring servers over from Claude Code, Cursor, VS Code, Codex, … (preview first)
-  myelin notify test
+  meelin mcp                      MCP server on stdio (claude mcp add meelin -- meelin mcp)
+  meelin mcp list|test|enable|disable|rm|login|logout <name>     MCP servers your agents can use
+  meelin mcp add <name> --url URL [--oauth|--bearer-env VAR]     or: mcp add <name> -- <command> [args]
+  meelin mcp import [--apply]     bring servers over from Claude Code, Cursor, VS Code, Codex, … (preview first)
+  meelin notify test
 `;
 
 function flags(argv: string[]) {
@@ -107,7 +107,7 @@ function saveConfig(ctx: Ctx, mutate: (cfg: any) => void, scope: "workspace" | "
   writeFileSync(file, JSON.stringify(cfg, null, 2), scope === "global" ? { mode: 0o600 } : undefined);
   reloadCtx(ctx);
   const ignored = scope === "workspace" ? ctx.layers?.ignored ?? [] : [];
-  if (ignored.length) console.log(c.y(`! ignored because this workspace is not trusted: ${ignored.join(", ")} (run: myelin trust)`));
+  if (ignored.length) console.log(c.y(`! ignored because this workspace is not trusted: ${ignored.join(", ")} (run: meelin trust)`));
 }
 
 const CHAT_ROLES = ROLES.filter((r) => r !== "embedder");
@@ -127,7 +127,7 @@ function printer() {
     else if (e.type === "TOOL_CALL_START") process.stdout.write(c.d(`  ↳ ${e.toolCallName} `));
     else if (e.type === "TOOL_CALL_ARGS") process.stdout.write(c.d(`${String(e.delta).slice(0, 110)}\n`));
     else if (e.type === "TOOL_CALL_RESULT" && String(e.content).startsWith("Error")) process.stdout.write(c.r(`    ${String(e.content).slice(0, 200)}\n`));
-    else if (e.type === "CUSTOM" && e.name === "approval_requested") process.stdout.write(c.y(`  ⏸ waiting for approval #${e.value.approvalId} (dashboard or: myelin approve ${e.value.approvalId})\n`));
+    else if (e.type === "CUSTOM" && e.name === "approval_requested") process.stdout.write(c.y(`  ⏸ waiting for approval #${e.value.approvalId} (dashboard or: meelin approve ${e.value.approvalId})\n`));
     else if (e.type === "CUSTOM" && e.name === "subagent" && !e.value.detail) process.stdout.write(c.d(`    ${{ running: "▸", done: "✓", failed: "✗" }[e.value.state as string]} helper ${e.value.n}/${e.value.total} ${e.value.title}\n`));
     else if (e.type === "CUSTOM" && e.name === "loop_guard") process.stdout.write(c.m(`  ⟲ ${e.value.nudge}\n`));
     else if (e.type === "RUN_ERROR") process.stdout.write(c.r(`\nerror: ${e.message}\n`));
@@ -135,7 +135,7 @@ function printer() {
 }
 
 async function chatRepl(ctx: Ctx, role: string) {
-  console.log(`${c.b("myelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · /exit /clear /role <r> /model [provider/model]`)}`);
+  console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · /exit /clear /role <r> /model [provider/model]`)}`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   let history: any[] = [];
   while (true) {
@@ -149,7 +149,7 @@ async function chatRepl(ctx: Ctx, role: string) {
       console.log(c.d(`role: ${role}`)); continue;
     }
     if (q === "/model" || q.startsWith("/model ")) {
-      // This chat only; the conversation carries over to the new model. `myelin use` makes it permanent.
+      // This chat only; the conversation carries over to the new model. `meelin use` makes it permanent.
       const ref = q.slice(6).trim();
       try { if (ref) { parseRef(ctx, ref); ctx.config.models[role as Role] = ref; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); }
       catch (e: any) { console.log(c.r(e.message)); }
@@ -168,7 +168,7 @@ async function chatRepl(ctx: Ctx, role: string) {
 async function setup(ctx: Ctx) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = async (q: string, d = "") => ((await rl.question(`${q}${d ? c.d(` [${d}]`) : ""}: `)).trim() || d);
-  console.log(`\n${c.b("⚡ Myelin setup")} ${c.d(ctx.root)}\n`);
+  console.log(`\n${c.b("⚡ Meelin setup")} ${c.d(ctx.root)}\n`);
   writeDefaultConfig(ctx);
   console.log(c.d("Detecting providers (env keys, local servers)…"));
   const found = await detectProviders();
@@ -207,7 +207,7 @@ async function setup(ctx: Ctx) {
   console.log(c.d("Indexing…"));
   const st = await indexCode(ctx2);
   console.log(`  ${c.g("✓")} ${st.scanned} files, ${st.chunks} chunks in ${st.ms}ms`);
-  console.log(`\n${c.b("Next:")}\n  myelin            ${c.d("# chat")}\n  myelin serve      ${c.d("# dashboard + agents")}\n  claude mcp add myelin -- myelin mcp   ${c.d("# share the brain with Claude Code")}\n`);
+  console.log(`\n${c.b("Next:")}\n  meelin            ${c.d("# chat")}\n  meelin serve      ${c.d("# dashboard + agents")}\n  claude mcp add meelin -- meelin mcp   ${c.d("# share the brain with Claude Code")}\n`);
 }
 
 /* ------------------------------------------------------------------ doctor */
@@ -223,7 +223,7 @@ async function doctor(ctx: Ctx) {
   ok(existsSync(join(ctx.root, ".git")), `git repo at ${ctx.root}`, "worktree isolation needs git");
   const db = openDb(ctx);
   const n = (db.query("SELECT COUNT(*) n FROM docs WHERE kind='code'").get() as any).n;
-  ok(n > 0, `index: ${n} code chunks`, "myelin index");
+  ok(n > 0, `index: ${n} code chunks`, "meelin index");
   console.log(c.b("\nModels"));
   const roles = Object.entries(ctx.config.models);
   const seen = new Map<string, Promise<any>>();
@@ -254,7 +254,7 @@ async function main() {
   if (cmd === "--version" || cmd === "-v" || cmd === "version") return console.log(VERSION);
   const ctx = loadCtx();
   const WS = await import("./workspaces");
-  WS.registerWorkspace(ctx.root); // every repo you use Myelin in is known to the global dashboard and brain connections
+  WS.registerWorkspace(ctx.root); // every repo you use Meelin in is known to the global dashboard and brain connections
 
   switch (cmd) {
     case "init": case "setup": return setup(ctx);
@@ -271,7 +271,7 @@ async function main() {
       const { graphQuery } = await import("./codegraph");
       const ops = ["callers", "callees", "impact", "deps", "defs", "unused"];
       const [op, ...rest] = pos;
-      if (!ops.includes(op) || !rest.length) return console.log(`usage: myelin graph <${ops.join("|")}> <symbol|path> [--depth 10] [--guesses]\n  symbol: name, Class.method, path:name or path:line`);
+      if (!ops.includes(op) || !rest.length) return console.log(`usage: meelin graph <${ops.join("|")}> <symbol|path> [--depth 10] [--guesses]\n  symbol: name, Class.method, path:name or path:line`);
       return console.log(graphQuery(ctx, op as any, rest.join(" "), { depth: f.depth ? +f.depth : undefined, guesses: !!f.guesses, limit: f.limit ? +f.limit : 60 }));
     }
     case "search": {
@@ -309,7 +309,7 @@ async function main() {
       await indexCode(ctx).catch(() => {});
       const s = startServer(ctx, { port: f.port ? +f.port : undefined, host: f.host as string | undefined, workers: !f["no-workers"], global });
       const n = global ? WS.listWorkspaces().filter((w) => !w.missing).length : 1;
-      console.log(`${c.b("⚡ Myelin")} ${global ? `global dashboard · ${n} workspaces` : "dashboard"} ${c.cy(s.url)}\n${c.d(`AG-UI: POST ${s.url.split("?")[0]}agui · workers: ${ctx.config.workers.concurrency} · Ctrl+C to stop`)}`);
+      console.log(`${c.b("⚡ Meelin")} ${global ? `global dashboard · ${n} workspaces` : "dashboard"} ${c.cy(s.url)}\n${c.d(`AG-UI: POST ${s.url.split("?")[0]}agui · workers: ${ctx.config.workers.concurrency} · Ctrl+C to stop`)}`);
       if (!f["no-open"]) Bun.spawn([...(process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler"] : ["xdg-open"]), s.url], { stdout: "ignore", stderr: "ignore" });
       process.on("SIGINT", () => { s.stop(); process.exit(0); });
       return new Promise(() => {});
@@ -328,12 +328,12 @@ async function main() {
       const scope = f.global ? "global" : "workspace";
       if (sub === "move") { const r = await WS.moveBrain(ctx, a[0] === "global" ? "global" : "workspace"); return console.log(r.moved ? `brain moved\n  from ${r.from}\n  to   ${r.to}\n${c.d("(old file kept as *.moved-<ts>)")}` : `brain already at ${r.to}`); }
       if (sub === "connect" || sub === "disconnect") {
-        if (!a[0]) throw new Error("usage: myelin brain connect <workspace|@shared> [--global]");
+        if (!a[0]) throw new Error("usage: meelin brain connect <workspace|@shared> [--global]");
         const r = await WS.setBrainConnection(ctx, a[0], sub === "connect", scope);
-        if (r.ignored?.includes("brain.connect")) console.log(c.y(`this workspace is not trusted, so its brain.connect is ignored — run \`myelin trust\` or use --global`));
+        if (r.ignored?.includes("brain.connect")) console.log(c.y(`this workspace is not trusted, so its brain.connect is ignored — run \`meelin trust\` or use --global`));
         return console.log(`connected brains (${scope}): ${r.connect.join(", ") || "none"}`);
       }
-      if (sub === "new") { if (!a[0]?.startsWith("@")) throw new Error("shared brain names start with @, e.g. @team-web"); const { openDb } = await import("./db"); openDb(B.sharedBrainCtx(ctx, a[0])); return console.log(`created shared brain ${a[0]} — connect with: myelin brain connect ${a[0]}`); }
+      if (sub === "new") { if (!a[0]?.startsWith("@")) throw new Error("shared brain names start with @, e.g. @team-web"); const { openDb } = await import("./db"); openDb(B.sharedBrainCtx(ctx, a[0])); return console.log(`created shared brain ${a[0]} — connect with: meelin brain connect ${a[0]}`); }
       if (sub === "search") return console.log(B.formatMemories(B.searchBrains(ctx, a.join(" "), 15)) || "nothing found");
       if (sub === "show") return console.log(B.listBrainMemories(ctx, a[0], 100).map((m) => `${m.id} ${c.d(m.kind.padEnd(10))} ${m.text.slice(0, 110)}`).join("\n") || "empty");
       // status
@@ -346,15 +346,15 @@ async function main() {
     case "sync": return console.log(JSON.stringify(await syncAll(ctx, pos[0]), null, 2));
     case "agents": {
       const A = await import("./agentsmd"), [sub = "status", id, ...words] = pos;
-      const mark: Record<string, string> = { create: c.y("missing"), update: c.y("out of date"), current: c.g("current"), edited: c.y("facts edited by hand, not updated"), unmanaged: c.d("yours, not maintained by Myelin"), orphan: c.y("its folder is gone, delete it if unused") };
+      const mark: Record<string, string> = { create: c.y("missing"), update: c.y("out of date"), current: c.g("current"), edited: c.y("facts edited by hand, not updated"), unmanaged: c.d("yours, not maintained by Meelin"), orphan: c.y("its folder is gone, delete it if unused") };
       const wrote = (r: { written: string[]; skipped: { path: string; why: string }[] }) => { for (const w of r.written) console.log(`${c.g("✓")} ${w}`); for (const x of r.skipped) console.log(`${c.y("!")} ${x.path}: ${x.why}`); if (!r.written.length && !r.skipped.length) console.log("Nothing to change."); };
       if (sub === "status" || sub === "check") {
         const s = A.guideStatus(ctx);
-        if (!s.exists) { console.log("No AGENTS.md yet. Create it with `myelin agents init`."); if (sub === "check") process.exitCode = 1; return; }
+        if (!s.exists) { console.log("No AGENTS.md yet. Create it with `meelin agents init`."); if (sub === "check") process.exitCode = 1; return; }
         for (const g of s.files) console.log(`${g.path.padEnd(40)} ${mark[g.state]}`);
         for (const x of s.stale) console.log(`${c.y("!")} ${x.path} mentions ${x.ref}: ${x.why}`);
         for (const p of s.proposals) console.log(`${c.b(`#${p.id}`)} ${p.kind === "rule" ? "rule" : `describe ${p.dir}/`}: ${p.text} ${c.d(`(${p.source})`)}`);
-        if (s.proposals.length) console.log(c.d("myelin agents accept <id> [better wording] · myelin agents dismiss <id>"));
+        if (s.proposals.length) console.log(c.d("meelin agents accept <id> [better wording] · meelin agents dismiss <id>"));
         if (sub === "check" && (s.stale.length || s.files.some((g) => g.state === "update" || g.state === "create"))) process.exitCode = 1;
         return;
       }
@@ -370,7 +370,7 @@ async function main() {
       }
       if (sub === "update") return wrote(A.writeGuides(ctx, A.planGuides(ctx, { force: !!f.force }), "human"));
       if (sub === "accept" || sub === "dismiss") { A.decideProposal(ctx, Number(id), sub === "accept", words.join(" ") || undefined); return console.log(sub === "accept" ? `${c.g("✓")} added to AGENTS.md` : "dismissed"); }
-      return console.log("usage: myelin agents [status|check|init [--no-references] [--no-model] [--yes]|update [--force]|accept <id> [text]|dismiss <id>]");
+      return console.log("usage: meelin agents [status|check|init [--no-references] [--no-model] [--yes]|update [--force]|accept <id> [text]|dismiss <id>]");
     }
     case "study": {
       if (f.all) return studyAll(ctx, (r) => console.log(`studied ${r.folders.length} folders, ${r.histories.length} histories, +${r.memories} memories${r.failed ? ` · ${r.failed} failed, retried later` : ""}${r.done ? " · done" : ""}`));
@@ -397,7 +397,7 @@ async function main() {
       const suite = String(f.suite ?? "builtin");
       if (suite !== "full" && !Object.hasOwn(SUITES, suite)) throw new Error(`unknown suite "${suite}" (use ${Object.keys(SUITES).join(", ")}, full)`);
       const { resolveModel } = await import("./providers");
-      const harnesses = String(f.harness ?? (suite === "full" ? "myelin,claude-code,myelin-no-memory,claude-code-no-memory" : "myelin,claude-code")).split(",");
+      const harnesses = String(f.harness ?? (suite === "full" ? "meelin,claude-code,meelin-no-memory,claude-code-no-memory" : "meelin,claude-code")).split(",");
       if (typeof f.model === "string") for (const role of Object.keys(ctx.config.models)) if (role !== "embedder") (ctx.config.models as Record<string, string>)[role] = f.model; // this run only, never saved
       const m = resolveModel(ctx, "coder");
       console.log(c.d(`same model for all: ${m.provider}/${m.model} · harnesses: ${harnesses.join(", ")}`));
@@ -409,7 +409,7 @@ async function main() {
         const timeoutS = f.timeout ? +f.timeout : 900, meta = fullMeta(ctx, timeoutS);
         const file = typeof f.resume === "string" ? f.resume : join(dir, `full-${stamp}.json`);
         const old = typeof f.resume === "string" ? JSON.parse(readFileSync(file, "utf8")) : null;
-        if (old) for (const k of ["model", "Myelin source", "Claude Code", "limits"]) if (old.meta[k] !== meta[k]) throw new Error(`cannot resume: ${k} changed (${old.meta[k]} → ${meta[k]}); mixed results would not be comparable`);
+        if (old) for (const k of ["model", "Meelin source", "Claude Code", "limits"]) if (old.meta[k] !== meta[k]) throw new Error(`cannot resume: ${k} changed (${old.meta[k]} → ${meta[k]}); mixed results would not be comparable`);
         const rows: any[] = (old?.rows ?? []).filter((r: any) => !r.error);
         const save = () => { writeFileSync(file, JSON.stringify({ meta, rows }, null, 2)); writeFileSync(file.replace(/\.json$/, ".md"), renderFull({ meta, rows })); };
         await runFull(ctx, { harnesses, areas: list(f.area), only: list(f.only), repeat: f.repeat ? +f.repeat : 1, timeoutS, done: [...rows],
@@ -430,7 +430,7 @@ async function main() {
       const { trustWorkspace, reloadCtx } = await import("./config");
       const on = pos[0] !== "off";
       trustWorkspace(ctx.root, on); reloadCtx(ctx);
-      return console.log(on ? `${c.g("✓")} trusted ${ctx.root} — its .myelin/config.json applies in full` : `untrusted ${ctx.root} — risky workspace settings are ignored`);
+      return console.log(on ? `${c.g("✓")} trusted ${ctx.root} — its .meelin/config.json applies in full` : `untrusted ${ctx.root} — risky workspace settings are ignored`);
     }
     case "config": {
       const { configView, saveConfig: save } = await import("./configapi");
@@ -443,7 +443,7 @@ async function main() {
         const raw = rest.join(" "); let val: any; try { val = JSON.parse(raw); } catch { val = raw; }
         const next: any = structuredClone(scope === "global" ? v.scopes.global : v.config);
         const ks = key.split("."); let o = next; for (const k of ks.slice(0, -1)) o = o[k] ??= {}; o[ks.at(-1)!] = val;
-        try { const r = save(ctx, next, "cli", !!f.yes, scope); console.log(`${c.g("✓")} ${scope}: ${r.changes.map((x: any) => x.path).join(", ") || "no change"}`); if (r.ignored?.length) console.log(c.y(`ignored in this untrusted workspace: ${r.ignored.join(", ")} (myelin trust)`)); }
+        try { const r = save(ctx, next, "cli", !!f.yes, scope); console.log(`${c.g("✓")} ${scope}: ${r.changes.map((x: any) => x.path).join(", ") || "no change"}`); if (r.ignored?.length) console.log(c.y(`ignored in this untrusted workspace: ${r.ignored.join(", ")} (meelin trust)`)); }
         catch (e: any) { console.log(c.r(e.message)); if (e.downgrades) console.log("re-run with --yes to confirm"); }
         return;
       }
@@ -466,7 +466,7 @@ async function main() {
       if (sub === "log") { for (const r of J.jobRuns(ctx, +a1, 20) as any[]) console.log(`${new Date(r.started_at * 1000).toLocaleString()}  ${r.status === "ok" ? c.g("ok   ") : r.status === "running" ? c.y("run  ") : c.r("error")}  ${c.d(String(r.output ?? "").replace(/\s+/g, " ").slice(0, 110))}`); return; }
       if (sub === "explain") { const cr = J.toCron(pos.slice(1).join(" ")); let t = Date.now() / 1000; return console.log(`${cr}  →  ${J.describeCron(cr)}\nnext: ${[1, 2, 3].map(() => new Date((t = J.nextRun(cr, t)) * 1000).toLocaleString()).join(" · ")}`); }
       const js = J.listJobs(ctx);
-      if (!js.length) return console.log(`No jobs. Try:\n  myelin jobs add "Morning triage" --every "every weekday at 9am" --prompt "Review new issues and update the board" --role planner`);
+      if (!js.length) return console.log(`No jobs. Try:\n  meelin jobs add "Morning triage" --every "every weekday at 9am" --prompt "Review new issues and update the board" --role planner`);
       for (const j of js) console.log(`#${String(j.id).padEnd(3)} ${j.status === "active" ? c.g("●") : c.d("○")} ${j.name.padEnd(26)} ${j.kind.padEnd(7)} ${j.describe.padEnd(24)} ${c.d(`next ${j.next_run && j.status === "active" ? new Date(j.next_run * 1000).toLocaleString() : "—"} · ${j.runs} runs · ${j.failures} failed`)}`);
       return;
     }
@@ -495,7 +495,7 @@ async function main() {
     case "providers": {
       const [sub, name] = pos;
       if (sub === "add") {
-        if (!name) return console.log("usage: myelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD] [--workspace]");
+        if (!name) return console.log("usage: meelin providers add <name> [--kind openai|anthropic|vertex-anthropic] [--base-url URL] [--key-env VAR] [--key-cmd CMD] [--workspace]");
         const preset = PRESETS[name];
         if (!f["base-url"] && !preset) throw new Error(`${name} is not a preset: give --base-url`);
         // A provider is something this machine can reach, so it belongs to you, not to one repo.
@@ -507,13 +507,13 @@ async function main() {
           };
           delete cfg.providers[name].label; delete cfg.providers[name].suggest; delete cfg.providers[name].probe; delete cfg.providers[name].notes;
         }, scope);
-        return console.log(`added provider ${name} (${scope}) — next: myelin models ${name}, then myelin use ${name}/<model>`);
+        return console.log(`added provider ${name} (${scope}) — next: meelin models ${name}, then meelin use ${name}/<model>`);
       }
       if (sub === "rm" || sub === "remove") {
         const from = (["workspace", "global"] as const).filter((sc) => ctx.layers?.[sc]?.providers?.[name]);
         if (!from.length) throw new Error(`no custom provider "${name}"`);
         const used = Object.entries(ctx.config.models).filter(([, ref]) => ref?.startsWith(`${name}/`)).map(([r]) => r);
-        if (used.length && !PRESETS[name]) throw new Error(`${name} is still used by: ${used.join(", ")} (switch first: myelin use <provider/model>)`);
+        if (used.length && !PRESETS[name]) throw new Error(`${name} is still used by: ${used.join(", ")} (switch first: meelin use <provider/model>)`);
         for (const sc of from) saveConfig(ctx, (cfg) => { delete cfg.providers[name]; }, sc);
         return console.log(`removed provider ${name}`);
       }
@@ -528,22 +528,22 @@ async function main() {
       return;
     }
     case "models": {
-      if (!pos[0]) return console.log(`${showModels(ctx)}\n${c.d("\nmyelin models <provider> lists what a provider offers")}`);
+      if (!pos[0]) return console.log(`${showModels(ctx)}\n${c.d("\nmeelin models <provider> lists what a provider offers")}`);
       return console.log((await listModels(ctx, pos[0])).join("\n"));
     }
     case "use": {
-      if (!pos.length) return console.log(`${showModels(ctx)}\n${c.d("\nswitch every role: myelin use <provider/model>   one role: myelin use <role> <provider/model>")}`);
+      if (!pos.length) return console.log(`${showModels(ctx)}\n${c.d("\nswitch every role: meelin use <provider/model>   one role: meelin use <role> <provider/model>")}`);
       const [role, ref] = pos.length === 1 ? ["all", pos[0]] : pos;
       if (role !== "all" && !ROLES.includes(role as Role)) throw new Error(`unknown role "${role}" (use ${ROLES.join(", ")})`);
       const off = role === "embedder" && ref === "off";
       if (!off) {
         const m = parseRef(ctx, ref);
-        if (role === "embedder" && m.cfg.kind !== "openai") throw new Error(`${m.provider} has no embeddings API Myelin can use; pick an OpenAI-compatible provider`);
+        if (role === "embedder" && m.cfg.kind !== "openai") throw new Error(`${m.provider} has no embeddings API Meelin can use; pick an OpenAI-compatible provider`);
       }
       const roles = role === "all" ? CHAT_ROLES : [role as Role];
       saveConfig(ctx, (cfg) => { for (const r of roles) cfg.models[r] = off ? "" : ref; }, f.global ? "global" : "workspace");
       for (const r of roles) if (!off && ctx.config.models[r] !== ref) console.log(c.y(`! this workspace overrides ${r} with ${ctx.config.models[r]}`));
-      return console.log(`${roles.join(", ")} → ${ref}\n${c.d(off ? "search uses keywords only" : role === "embedder" ? "run `myelin index` to rebuild the vectors" : `check it: myelin providers test ${ref}`)}`);
+      return console.log(`${roles.join(", ")} → ${ref}\n${c.d(off ? "search uses keywords only" : role === "embedder" ? "run `meelin index` to rebuild the vectors" : `check it: meelin providers test ${ref}`)}`);
     }
     case "mcp": {
       const sub = pos[0];
@@ -552,7 +552,7 @@ async function main() {
     }
     case "notify": { const { testNotify } = await import("./notify"); await testNotify(ctx); return console.log("sent"); }
     default:
-      // Bare text = one-shot run: `myelin fix the flaky test`
+      // Bare text = one-shot run: `meelin fix the flaky test`
       if (cmd && !cmd.startsWith("-")) {
         const result = await runAgent(ctx, { prompt: [cmd, ...rest].join(" "), onEvent: printer(), ask: confirmTty });
         await reflectPending(ctx).catch(() => {});
@@ -566,7 +566,7 @@ async function main() {
 main().catch((e) => { console.error(c.r(`error: ${e?.message ?? e}`)); process.exit(1); });
 
 
-/* ------------------------------------------------------------------ myelin mcp … (client registry) */
+/* ------------------------------------------------------------------ meelin mcp … (client registry) */
 async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>, sub: string) {
   const M = await import("./mcpclient");
   const { saveConfig: save, configView } = await import("./configapi");
@@ -574,7 +574,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
   // New servers go to your global config; an existing one is edited where it is defined.
   const scopeOf = (name?: string) => (f.workspace ? "workspace" : f.global ? "global" : (name && M.serverScopes(ctx, name)[0]) || "global");
   const scope = scopeOf(sub === "add" ? a[0] : undefined);
-  const known = (name: string) => { if (!name || !M.servers(ctx)[name]) throw new Error(name ? `no MCP server named ${name} (see: myelin mcp list)` : `usage: myelin mcp ${sub} <name>`); };
+  const known = (name: string) => { if (!name || !M.servers(ctx)[name]) throw new Error(name ? `no MCP server named ${name} (see: meelin mcp list)` : `usage: meelin mcp ${sub} <name>`); };
   const writeServers = async (mutate: (s: Record<string, any>) => void, why: string, scope = scopeOf()) => {
     const v = configView(ctx);
     const next: any = structuredClone(scope === "global" ? v.scopes.global : v.config);
@@ -590,7 +590,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
   switch (sub) {
     case "list": case "ls": {
       const rows = M.mcpStatus(ctx);
-      if (!rows.length) return console.log("No MCP servers. Try: myelin mcp import   or   myelin mcp add <name> --url https://…");
+      if (!rows.length) return console.log("No MCP servers. Try: meelin mcp import   or   meelin mcp add <name> --url https://…");
       for (const r of rows) {
         const st = !r.enabled ? c.d("disabled") : r.status?.ok ? c.g(`✓ ${r.tools.length} tools`) : r.status?.authRequired ? c.y("sign-in needed") : r.status ? c.r("✗ " + String(r.status.error).slice(0, 70)) : c.d("not connected yet");
         console.log(`${c.b(r.name.padEnd(18))} ${r.transport.padEnd(5)} ${c.d(r.auth.padEnd(18))} ${st}  ${c.d(String(r.target ?? "").slice(0, 60))}`);
@@ -598,7 +598,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
       return;
     }
     case "add": {
-      const name = a[0]; if (!name) return console.log("usage: myelin mcp add <name> (--url URL [--bearer-env VAR | --header K=V | --oauth [--client-id ID] | --client-credentials --client-id ID --client-secret-env VAR] | -- <command> [args…]) [--env K=V]… [--workspace]");
+      const name = a[0]; if (!name) return console.log("usage: meelin mcp add <name> (--url URL [--bearer-env VAR | --header K=V | --oauth [--client-id ID] | --client-credentials --client-id ID --client-secret-env VAR] | -- <command> [args…]) [--env K=V]… [--workspace]");
       const dd = process.argv.indexOf("--");
       const cfg: any = dd > 0 ? { transport: "stdio", command: process.argv[dd + 1], args: process.argv.slice(dd + 2) } : { transport: f.sse ? "sse" : "http", url: String(f.url ?? "") };
       if (!cfg.command && !cfg.url) return console.log(c.r("give --url or -- <command>"));
@@ -640,7 +640,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
     }
     case "logout": S.deleteSecret(`mcp.${a[0]}.oauth`); S.deleteSecret(`mcp.${a[0]}.client`); return console.log(`signed out of ${a[0]}`);
     case "secret": {
-      if (a[0] !== "set" || !a[1]) return console.log("usage: myelin mcp secret set <name>   (value is read from stdin, never from argv)");
+      if (a[0] !== "set" || !a[1]) return console.log("usage: meelin mcp secret set <name>   (value is read from stdin, never from argv)");
       let v = "";
       if (process.stdin.isTTY) { process.stdout.write(`value for ${a[1]} (input hidden): `); v = await readHidden(); }
       else v = (await new Response(Bun.stdin.stream()).text()).trim();
@@ -658,7 +658,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
         if (p.secretsMoved.length) console.log(`   ${c.cy("🔒 credentials → secret store:")} ${p.secretsMoved.join(", ")}`);
         for (const n of p.notes) console.log(`   ${c.d("• " + n)}`);
       }
-      if (!f.apply) return console.log(`\nPreview only. Apply: ${c.b("myelin mcp import --apply")} ${c.d("[--from claude-code,cursor] [--only a,b] [--workspace]")}`);
+      if (!f.apply) return console.log(`\nPreview only. Apply: ${c.b("meelin mcp import --apply")} ${c.d("[--from claude-code,cursor] [--only a,b] [--workspace]")}`);
       const only = f.only ? String(f.only).split(",") : undefined;
       const pick = cands.filter((x) => x.conflict !== "same" && !x.name.startsWith("(") && (!only || only.includes(x.name)));
       const block = Object.fromEntries(pick.map((x) => [x.name, x.config]));
@@ -670,7 +670,7 @@ async function mcpCli(ctx: Ctx, a: string[], f: Record<string, string | boolean>
       return M.closeAll();
     }
     default:
-      return console.log("myelin mcp [serve] | list | add | rm | enable | disable | test | import [--apply] | login | logout | secret set <name>");
+      return console.log("meelin mcp [serve] | list | add | rm | enable | disable | test | import [--apply] | login | logout | secret set <name>");
   }
 }
 

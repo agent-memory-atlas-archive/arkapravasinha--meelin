@@ -55,9 +55,9 @@ export function toOtlp(ctx: Ctx, sessionId: number) {
   const hex = (n: number, len: number) => n.toString(16).padStart(len, "0");
   return {
     resourceSpans: [{
-      resource: { attributes: [{ key: "service.name", value: { stringValue: "myelin" } }] },
+      resource: { attributes: [{ key: "service.name", value: { stringValue: "meelin" } }] },
       scopeSpans: [{
-        scope: { name: "myelin" },
+        scope: { name: "meelin" },
         spans: sessionTrace(ctx, sessionId).map((s) => ({
           traceId: hex(sessionId, 32), spanId: hex(s.id, 16), parentSpanId: s.parent_id ? hex(s.parent_id, 16) : undefined,
           name: s.name, startTimeUnixNano: String(s.start_ms * 1e6), endTimeUnixNano: String((s.end_ms ?? s.start_ms) * 1e6),
@@ -152,7 +152,7 @@ export function analyzeTrajectories(ctx: Ctx) {
   return { stats: st, actions };
 }
 
-/** Apply learned tuning on top of config (bounded; `myelin tune reset` clears). */
+/** Apply learned tuning on top of config (bounded; `meelin tune reset` clears). */
 export function applyTuning(ctx: Ctx) {
   const t = JSON.parse(kvGet(openDb(ctx), "tuning") ?? "{}");
   for (const k of ["maxSteps", "searchK", "recallK"] as const) if (typeof t[k] === "number") (ctx.config.agent as any)[k] = t[k];

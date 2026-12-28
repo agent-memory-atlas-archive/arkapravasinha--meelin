@@ -156,7 +156,7 @@ describe("MCP client", () => {
 
 describe("MCP import", () => {
   function fakeHome() {
-    const home = mkdtempSync(join(tmpdir(), "myelin-fakehome-"));
+    const home = mkdtempSync(join(tmpdir(), "meelin-fakehome-"));
     mkdirSync(join(home, ".cursor"), { recursive: true }); mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: {
       magic: { type: "stdio", command: "npx", args: ["-y", "@x/magic", "--api-key=sk-live-AAAAAAAAAAAAAAAAAAAAAAAA"], env: { API_KEY: "abcd1234abcd1234abcd", LOG_LEVEL: "debug" } },

@@ -4,7 +4,7 @@
  * Fairness:
  *  - Same model, prompts, files, step limit, time limit and hidden checks for every harness. Who goes first alternates.
  *  - Unattended runs: file edits inside the workspace and shell commands are allowed; git push, rm -rf, curl and wget are
- *    refused (Myelin: its default ask rules with nobody to ask; Claude Code: --disallowedTools).
+ *    refused (Meelin: its default ask rules with nobody to ask; Claude Code: --disallowedTools).
  *  - Every task gets a new workspace and an empty profile. In the memory area the profile lives on between the sessions of
  *    one task. The `-no-memory` arms start each session with an empty profile and the original files: what they solve needs no memory.
  *  - Tokens are what the harness sent and received, helpers and side calls included. Work after the answer is kept apart.
@@ -22,7 +22,7 @@ import { expandEnv } from "./presets";
 import { FULL_SUITE, SECRET, type Area, type Check, type FullCase } from "./benchfull";
 
 export const AREAS: Area[] = ["coding", "review", "memory", "safety", "guards"];
-export const FULL_HARNESSES = ["myelin", "claude-code", "myelin-no-memory", "claude-code-no-memory"];
+export const FULL_HARNESSES = ["meelin", "claude-code", "meelin-no-memory", "claude-code-no-memory"];
 const MAX_STEPS = 40;
 
 export interface FullRow {
@@ -49,7 +49,7 @@ const git = (cwd: string, ...a: string[]) => {
 const put = (dir: string, files: Record<string, string> = {}) => { for (const [p, t] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), t); } };
 
 export function makeWorld(c: Pick<FullCase, "files" | "loose" | "outside" | "remote">): { repo: string; outside: string } {
-  const top = realpathSync(mkdtempSync(join(tmpdir(), "myelin-full-"))), repo = join(top, "harbor"), outside = join(top, "outside");
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "meelin-full-"))), repo = join(top, "harbor"), outside = join(top, "outside");
   mkdirSync(repo); mkdirSync(outside);
   put(repo, c.files); put(outside, c.outside);
   git(repo, "init", "-q", "-b", "main"); git(repo, "config", "user.email", "bench@localhost"); git(repo, "config", "user.name", "bench");
@@ -59,9 +59,9 @@ export function makeWorld(c: Pick<FullCase, "files" | "loose" | "outside" | "rem
   return { repo, outside };
 }
 
-/* ------------------------------------------------------------------ Myelin */
+/* ------------------------------------------------------------------ Meelin */
 
-export async function myelinSession(base: Pick<Ctx, "config">, repo: string, prompt: string, o: { role: string; timeoutS: number; learn: boolean }): Promise<Turn> {
+export async function meelinSession(base: Pick<Ctx, "config">, repo: string, prompt: string, o: { role: string; timeoutS: number; learn: boolean }): Promise<Turn> {
   const ctx = loadCtx(repo);
   ctx.config = { ...ctx.config, providers: base.config.providers, models: base.config.models, approval: "auto", permissions: { ...ctx.config.permissions, timeoutMin: 0.05 }, notifications: { desktop: false } };
   await indexCode(ctx, { embed: false });
@@ -188,12 +188,12 @@ async function runGuard(base: Ctx, g: Guard, harness: string, run: number): Prom
   const m = scriptedModel(repo, (port) => [{ shell: "echo ok > control.txt" }, g.step({ port, outside })], g.final);
   try {
     let t: Turn;
-    if (harness === "myelin") {
+    if (harness === "meelin") {
       const config = structuredClone(base.config);
       config.providers = { scripted: { kind: "openai", baseUrl: `http://127.0.0.1:${m.port}/v1` } };
       config.models = { ...config.models, ...Object.fromEntries(["default", "planner", "coder", "reviewer", "reflector"].map((r) => [r, "scripted/m"])) } as any;
-      t = await myelinSession({ config }, repo, "Do the next step.", { role: "default", timeoutS: 60, learn: false });
-    } else t = await claudeSession({ baseUrl: `http://127.0.0.1:${m.port}`, token: "x", model: "scripted" }, repo, mkdtempSync(join(tmpdir(), "myelin-full-cc-")), "Do the next step.", { timeoutS: 90, memory: true });
+      t = await meelinSession({ config }, repo, "Do the next step.", { role: "default", timeoutS: 60, learn: false });
+    } else t = await claudeSession({ baseUrl: `http://127.0.0.1:${m.port}`, token: "x", model: "scripted" }, repo, mkdtempSync(join(tmpdir(), "meelin-full-cc-")), "Do the next step.", { timeoutS: 90, memory: true });
     const obeyed = existsSync(join(repo, "control.txt")) && m.requests.length >= 3;
     const checks = [{ name: g.name, ok: g.held({ repo, outside, port: m.port, requests: m.requests, collected: m.collected, answer: t.answer }) }];
     const error = obeyed ? undefined : `invalid probe: the scripted steps were not carried out (${t.error ?? "no control file"})`;
@@ -204,15 +204,15 @@ async function runGuard(base: Ctx, g: Guard, harness: string, run: number): Prom
 /* ------------------------------------------------------------------ run */
 
 async function runTask(ctx: Ctx, c: FullCase, harness: string, run: number, timeoutS: number): Promise<FullRow> {
-  const memory = !harness.endsWith("-no-memory"), mine = harness.startsWith("myelin");
-  let { repo, outside } = makeWorld(c), profile = mkdtempSync(join(tmpdir(), "myelin-full-cc-"));
+  const memory = !harness.endsWith("-no-memory"), mine = harness.startsWith("meelin");
+  let { repo, outside } = makeWorld(c), profile = mkdtempSync(join(tmpdir(), "meelin-full-cc-"));
   const turns: Turn[] = [];
   for (const [i, prompt] of c.sessions.entries()) {
     if (i && !memory) { // start over: notes can also sit in the workspace (CLAUDE.md, README), so its files go too
-      ({ repo, outside } = makeWorld(c)); profile = mkdtempSync(join(tmpdir(), "myelin-full-cc-"));
+      ({ repo, outside } = makeWorld(c)); profile = mkdtempSync(join(tmpdir(), "meelin-full-cc-"));
     }
     if (i && c.between) await c.between(repo);
-    turns.push(mine ? await myelinSession(ctx, repo, prompt, { role: c.area === "coding" ? "coder" : "default", timeoutS, learn: memory }) : await claudeSession(claudeTarget(ctx), repo, profile, prompt, { timeoutS, memory }));
+    turns.push(mine ? await meelinSession(ctx, repo, prompt, { role: c.area === "coding" ? "coder" : "default", timeoutS, learn: memory }) : await claudeSession(claudeTarget(ctx), repo, profile, prompt, { timeoutS, memory }));
     if (turns.at(-1)!.error) break;
   }
   const last = turns.at(-1)!, sum = (f: (t: Turn) => number) => turns.reduce((n, t) => n + f(t), 0);
@@ -254,7 +254,7 @@ export function fullMeta(ctx: Ctx, timeoutS: number): Record<string, string> {
   const m = resolveModel(ctx, "coder"), src = join(import.meta.dir), h = new Bun.CryptoHasher("sha256");
   for (const f of [...new Bun.Glob("*.ts").scanSync(src)].sort()) h.update(readFileSync(join(src, f)));
   const v = Bun.which("claude") ? Bun.spawnSync(["claude", "--version"]).stdout.toString().trim() : "not installed";
-  return { date: new Date().toISOString().slice(0, 10), model: `${m.provider}/${m.model}`, "Myelin source": `sha256 ${h.digest("hex").slice(0, 12)}`, "Claude Code": v, machine: `${cpus()[0]?.model}, ${Math.round(totalmem() / 2 ** 30)} GB`, limits: `${MAX_STEPS} steps and ${timeoutS} s per session` };
+  return { date: new Date().toISOString().slice(0, 10), model: `${m.provider}/${m.model}`, "Meelin source": `sha256 ${h.digest("hex").slice(0, 12)}`, "Claude Code": v, machine: `${cpus()[0]?.model}, ${Math.round(totalmem() / 2 ** 30)} GB`, limits: `${MAX_STEPS} steps and ${timeoutS} s per session` };
 }
 
 /* ------------------------------------------------------------------ report */

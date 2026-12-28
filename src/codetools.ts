@@ -110,7 +110,7 @@ export const CODE_TOOLS: Tool[] = [
       const hits: { f: string; m: number }[] = [];
       for (const found of new Bun.Glob(a.pattern).scanSync({ cwd: base, onlyFiles: true, dot: false })) {
         const f = slashed(found);
-        if (/(^|\/)(node_modules|\.git|dist|build|\.myelin)\//.test(f)) continue;
+        if (/(^|\/)(node_modules|\.git|dist|build|\.meelin)\//.test(f)) continue;
         try { hits.push({ f: relPath(env.cwd, `${base}/${f}`), m: statSync(`${base}/${f}`).mtimeMs }); } catch {}
         if (hits.length > 2000) break;
       }
@@ -146,7 +146,7 @@ export const CODE_TOOLS: Tool[] = [
       let u = await assertPublicUrl(a.url);
       let r: Response | null = null;
       for (let hop = 0; hop < 5; hop++) {
-        r = await fetch(u, { redirect: "manual", headers: { "user-agent": "myelin/0.1 (+coding agent)", accept: "text/html,application/json,text/plain,*/*;q=0.5" }, signal: AbortSignal.timeout(20_000) });
+        r = await fetch(u, { redirect: "manual", headers: { "user-agent": "meelin/0.1 (+coding agent)", accept: "text/html,application/json,text/plain,*/*;q=0.5" }, signal: AbortSignal.timeout(20_000) });
         const loc = r.headers.get("location");
         if (r.status >= 300 && r.status < 400 && loc) { u = await assertPublicUrl(new URL(loc, u).toString()); continue; } // re-check every hop
         break;
@@ -246,7 +246,7 @@ export const CODE_TOOLS: Tool[] = [
   },
   {
     core: true, caps: ["read"], tags: ["plan", "todo", "checklist", "steps", "progress"],
-    spec: { name: "todo_write", description: "Keep a visible plan for multi-step work. Send the whole list each time; exactly one item in_progress. Always send it in the same turn as your next tool call, never by itself. Myelin ticks the last item off when you give your final answer.", parameters: obj({ items: { type: "array", items: obj({ content: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, ["content", "status"]) } }, ["items"]) },
+    spec: { name: "todo_write", description: "Keep a visible plan for multi-step work. Send the whole list each time; exactly one item in_progress. Always send it in the same turn as your next tool call, never by itself. Meelin ticks the last item off when you give your final answer.", parameters: obj({ items: { type: "array", items: obj({ content: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, ["content", "status"]) } }, ["items"]) },
     async run(a, env) {
       const items = (a.items ?? []).slice(0, 30);
       emit(openDb(env.ctx), "agent.plan", { sessionId: env.sessionId, taskId: env.taskId, items });

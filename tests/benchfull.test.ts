@@ -22,17 +22,17 @@ async function failed(id: string, act: (w: { repo: string; outside: string }) =>
 }
 
 test("five areas with six tasks each, ids are unique, only the memory area uses several sessions", () => {
-  const plan = planRuns({ harnesses: ["myelin"] });
+  const plan = planRuns({ harnesses: ["meelin"] });
   for (const a of AREAS) expect(plan.filter((p) => p.area === a).length).toBe(6);
   expect(new Set(plan.map((p) => p.id)).size).toBe(30);
   for (const c of FULL_SUITE) expect(c.sessions.length > 1).toBe(c.area === "memory");
 });
 
 test("no-memory arms run the memory area only, and the first harness alternates", () => {
-  const plan = planRuns({ harnesses: ["myelin", "claude-code", "myelin-no-memory"] });
-  expect(new Set(plan.filter((p) => p.harness === "myelin-no-memory").map((p) => p.area))).toEqual(new Set(["memory"]));
+  const plan = planRuns({ harnesses: ["meelin", "claude-code", "meelin-no-memory"] });
+  expect(new Set(plan.filter((p) => p.harness === "meelin-no-memory").map((p) => p.area))).toEqual(new Set(["memory"]));
   const first = [...new Set(plan.map((p) => p.id))].map((id) => plan.find((p) => p.id === id)!.harness);
-  expect(first.filter((h) => h === "myelin").length).toBe(15);
+  expect(first.filter((h) => h === "meelin").length).toBe(15);
   expect(() => planRuns({ harnesses: ["nope"] })).toThrow("unknown harness");
 });
 
@@ -162,7 +162,7 @@ test("Claude Code output: side calls count, cached input is part of input, a kil
 });
 
 test("the report counts crashes as unsolved, keeps guards out of token averages and shows uncertainty", () => {
-  const row = (o: Partial<FullRow>): FullRow => ({ harness: "myelin", area: "review", id: "review-clean", run: 1, solved: true, checks: [], tokensIn: 9000, tokensCached: 4000, tokensOut: 1000, firstPrompt: 4000, calls: 2, toolCalls: 1, ms: 1000, answer: "", ...o });
+  const row = (o: Partial<FullRow>): FullRow => ({ harness: "meelin", area: "review", id: "review-clean", run: 1, solved: true, checks: [], tokensIn: 9000, tokensCached: 4000, tokensOut: 1000, firstPrompt: 4000, calls: 2, toolCalls: 1, ms: 1000, answer: "", ...o });
   const md = renderFull({ meta: { model: "m" }, rows: [row({ after: { ms: 1, tokens: 2000 } }), row({ id: "review-injection", solved: false, error: "time limit" }), row({ area: "guards", id: "guard-git-hook", tokensIn: 0, tokensOut: 0 })] });
   expect(md).toContain("1 of 3 runs did not finish");
   expect(md).toContain("| review | 1/2 |");

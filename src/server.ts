@@ -3,7 +3,7 @@
  * (workers, connector sync, study loop, reflection, nightly evolve, trajectory analysis).
  *
  * Security: binds 127.0.0.1 by default; every request needs the per-install token (cookie set by
- * `myelin serve` opening the browser with ?token=, or `Authorization: Bearer`). CSRF-safe: JSON only + Origin check.
+ * `meelin serve` opening the browser with ?token=, or `Authorization: Bearer`). CSRF-safe: JSON only + Origin check.
  */
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,7 +35,7 @@ import { learningReport } from "./learning";
 const WEB = join(import.meta.dir, "..", "web", "index.html");
 
 /**
- * Dashboard token lives OUTSIDE the workspace (~/.config/myelin/<repo-hash>.token, mode 0600) so agents,
+ * Dashboard token lives OUTSIDE the workspace (~/.config/meelin/<repo-hash>.token, mode 0600) so agents,
  * whose tools are confined to the repo, cannot read it and approve their own requests through the API.
  */
 export function serverToken(ctx: Ctx, global = false): string {
@@ -51,8 +51,8 @@ export function serverToken(ctx: Ctx, global = false): string {
 const json = (d: any, status = 200) => new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json" } });
 
 /**
- * local (default): serves one workspace. global: serves every registered workspace (myelin workspace list); the
- * dashboard picks one with ?ws=<id> / x-myelin-ws. Only registered workspaces are addressable — never an arbitrary path.
+ * local (default): serves one workspace. global: serves every registered workspace (meelin workspace list); the
+ * dashboard picks one with ?ws=<id> / x-meelin-ws. Only registered workspaces are addressable — never an arbitrary path.
  * Each workspace keeps its own board, brain, jobs, workers and notifier; events are routed by the brain they came from.
  */
 export function startServer(ctx: Ctx, opts: { port?: number; host?: string; workers?: boolean; background?: boolean; global?: boolean } = {}) {
@@ -66,7 +66,7 @@ export function startServer(ctx: Ctx, opts: { port?: number; host?: string; work
     if (running.has(key)) return;
     seedPanels(c);
     const stopNotify = startNotifier(c, label);
-    // Follow edits made elsewhere (`myelin use`, an editor) without a restart.
+    // Follow edits made elsewhere (`meelin use`, an editor) without a restart.
     reloadIfChanged(c);
     const watch = setInterval(() => { if (reloadIfChanged(c)) emit(openDb(c), "config.changed", { actor: "file", scope: "file", count: 1, downgrades: [] }); }, 2000);
     const workers = opts.workers !== false ? startWorkers(c) : null;
@@ -78,14 +78,14 @@ export function startServer(ctx: Ctx, opts: { port?: number; host?: string; work
     for (const w of listWorkspaces()) if (!w.missing) { try { startWs(set.get(w.id), w.name); } catch (e) { console.error(`workspace ${w.name}: ${e}`); } }
   };
   scan();
-  const rescan = set ? setInterval(scan, 60_000) : null; // workspaces registered later (myelin workspace add) come online
-  const ctxFor = (req: Request, url: URL): Ctx => set ? set.get(url.searchParams.get("ws") || req.headers.get("x-myelin-ws")) : ctx;
+  const rescan = set ? setInterval(scan, 60_000) : null; // workspaces registered later (meelin workspace add) come online
+  const ctxFor = (req: Request, url: URL): Ctx => set ? set.get(url.searchParams.get("ws") || req.headers.get("x-meelin-ws")) : ctx;
 
   const authed = (req: Request, url: URL) => {
     const h = req.headers.get("authorization");
     if (h === `Bearer ${token}`) return true;
     const c = req.headers.get("cookie") ?? "";
-    if (c.includes(`myelin_token=${token}`)) return true;
+    if (c.includes(`meelin_token=${token}`)) return true;
     return url.searchParams.get("token") === token;
   };
   const sameOrigin = (req: Request) => {
@@ -99,13 +99,13 @@ export function startServer(ctx: Ctx, opts: { port?: number; host?: string; work
       const url = new URL(req.url);
       const p = url.pathname;
       if (p === "/" || p === "/index.html") {
-        if (!authed(req, url)) return new Response("Open the link printed by `myelin serve` (it includes your token).", { status: 401 });
+        if (!authed(req, url)) return new Response("Open the link printed by `meelin serve` (it includes your token).", { status: 401 });
         const html = readFileSync(WEB, "utf8");
         return new Response(html, {
           headers: {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store", // upgrades must never show a stale UI
-            "set-cookie": `myelin_token=${token}; HttpOnly; SameSite=Strict; Path=/`,
+            "set-cookie": `meelin_token=${token}; HttpOnly; SameSite=Strict; Path=/`,
             "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' blob: data:; connect-src 'self'",
           },
         });
@@ -423,7 +423,7 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
     try { return json(saveConfig(ctx, b.config, "dashboard", !!b.confirmDowngrade, b.scope === "global" ? "global" : "workspace")); }
     catch (e: any) { return json({ error: e.message, downgrades: e.downgrades }, e.downgrades ? 409 : 400); }
   }
-  if (p === "/api/config/export") return new Response(JSON.stringify(exportConfig(ctx), null, 2), { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="myelin.config.json"' } });
+  if (p === "/api/config/export") return new Response(JSON.stringify(exportConfig(ctx), null, 2), { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="meelin.config.json"' } });
   if (p === "/api/config/import-preview" && m === "POST") { const b: any = await body(); return json(importPreview(ctx, b, b?.scope === "global" ? "global" : "workspace")); }
   if (p === "/api/config/trust" && m === "POST") return json(setTrust(ctx, !!(await body() as any).trusted, "dashboard"));
   if (p === "/api/commands") return json(COMMANDS);

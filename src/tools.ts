@@ -67,9 +67,9 @@ export function safePath(env: ToolEnv, p: string, write = false): string {
   }
   if (SECRET_FILE.test(rel.split(sep).join("/"))) throw new Error(`Refused: ${rel} looks like a secrets file`);
   const low = slashed(rel).toLowerCase(); // ".GIT" is ".git" on Windows and macOS
-  if (write && /^\.(git|myelin)(\/|$)/.test(low))
+  if (write && /^\.(git|meelin)(\/|$)/.test(low))
     throw new Error(`Refused: ${rel} is protected (harness state is changed only by humans or the forge pipeline)`);
-  if (low.startsWith(".myelin/brain.db") || low.startsWith(".myelin/worktrees")) throw new Error(`Refused: ${rel} is harness state`);
+  if (low.startsWith(".meelin/brain.db") || low.startsWith(".meelin/worktrees")) throw new Error(`Refused: ${rel} is harness state`);
   return abs;
 }
 
@@ -276,7 +276,7 @@ export const BUILTIN: Tool[] = [
         if (mode === "files") cmd.push("-l"); else if (mode === "count") cmd.push("-c"); else { cmd.push("-n"); if (a.context) cmd.push("-C", String(Math.min(a.context, 10))); }
         cmd.push("-e", a.pattern, dir);
       } else {
-        const ex = ["--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.myelin", "--exclude-dir=dist", "--exclude-dir=build", "-I"];
+        const ex = ["--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.meelin", "--exclude-dir=dist", "--exclude-dir=build", "-I"];
         const grep = grepPath();
         if (!grep) return "grep error: no grep on this computer. Install ripgrep (rg) or Git.";
         cmd = [grep, "-rE", ...ex, ...(a.ignore_case ? ["-i"] : []), ...(a.glob ? [`--include=${a.glob}`] : []), ...(mode === "files" ? ["-l"] : mode === "count" ? ["-c"] : ["-n", ...(a.context ? ["-C", String(Math.min(a.context, 10))] : [])]), a.pattern, dir];
@@ -307,7 +307,7 @@ export const BUILTIN: Tool[] = [
     async run(a, env) {
       const base = safePath(env, a.path ?? ".");
       const depth = Math.min(Math.max(1, a.depth ?? 1), 4);
-      const ign = new Set([...env.ctx.config.index.ignore, ".git", ".myelin"]);
+      const ign = new Set([...env.ctx.config.index.ignore, ".git", ".meelin"]);
       // git-aware: hide ignored files when inside a git repo.
       const tracked = Bun.spawnSync(["git", "ls-files", "-co", "--exclude-standard", "--directory", "--", "."], { cwd: base });
       const visible = tracked.exitCode === 0 ? new Set(tracked.stdout.toString().split("\n").filter(Boolean).map((p) => p.replace(/\/$/, "").split("/")[0])) : null;
@@ -482,7 +482,7 @@ export const BUILTIN: Tool[] = [
     spec: {
       name: "ui_update",
       description:
-        "Change Myelin's own dashboard (on user request, or proactively when a view would clearly help). Prefer declarative kinds — they render with the dashboard's own polished components:\n" +
+        "Change Meelin's own dashboard (on user request, or proactively when a view would clearly help). Prefer declarative kinds — they render with the dashboard's own polished components:\n" +
         "- stat{source|sql|rows, field, label?, format?: number|percent|ms|tokens|currency, deltaField?, sparkSource?}\n" +
         "- chart{source|sql|rows, type: bar|line|area|donut, label?:'label', value?:'value', format?}\n" +
         "- table{source|sql|rows, columns?:[{key,label,format?:number|percent|ms|date|badge}]}\n" +

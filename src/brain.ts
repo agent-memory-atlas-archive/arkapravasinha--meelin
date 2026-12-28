@@ -19,7 +19,7 @@ export interface Memory {
 }
 
 /* ------------------------------------------------------------------ global (per-user, cross-workspace) brain */
-/** The global brain lives in the user's Myelin home; it holds lessons/pitfalls/preferences that proved useful in some repo. */
+/** The global brain lives in the user's Meelin home; it holds lessons/pitfalls/preferences that proved useful in some repo. */
 export function globalCtx(ctx: Ctx): Ctx | null {
   const gdir = ctx.layers?.globalDir;
   if (!gdir || gdir === ctx.dir) return null;
@@ -74,9 +74,9 @@ export function forgetGlobal(ctx: Ctx, id: number) { const g = globalCtx(ctx); i
 export interface BrainRef { label: string; path: string; scope: "global" | "connected"; writable: boolean }
 
 const SHARED_NAME = /^@[a-z0-9][a-z0-9._-]{0,63}$/i;
-/** Shared brains live in the Myelin home (brains/<name>/brain.db); any workspace can connect to them and share memories into them. */
+/** Shared brains live in the Meelin home (brains/<name>/brain.db); any workspace can connect to them and share memories into them. */
 export function sharedBrainCtx(ctx: Ctx, name: string): Ctx {
-  const g = ctx.layers?.globalDir; if (!g) throw new Error("no Myelin home configured");
+  const g = ctx.layers?.globalDir; if (!g) throw new Error("no Meelin home configured");
   if (!SHARED_NAME.test(name)) throw new Error(`shared brain names look like @team-web (got ${name})`);
   const dir = join(g, "brains", name.slice(1).toLowerCase());
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -523,7 +523,7 @@ export function exportMemoryMd(ctx: Ctx) {
   const by = new Map<string, Memory[]>();
   for (const m of ms) by.set(m.kind, [...(by.get(m.kind) ?? []), m]);
   const titles: Record<string, string> = { preference: "Preferences", decision: "Decisions", fact: "How the code works", lesson: "Lessons", pitfall: "Pitfalls" };
-  let md = `# Myelin memory\n\n_Auto-generated ${new Date().toISOString()}. Strength ↑ = reinforced more often._\n`;
+  let md = `# Meelin memory\n\n_Auto-generated ${new Date().toISOString()}. Strength ↑ = reinforced more often._\n`;
   for (const k of ["preference", "decision", "fact", "lesson", "pitfall"]) {
     const list = by.get(k);
     if (!list?.length) continue;

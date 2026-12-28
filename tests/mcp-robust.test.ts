@@ -10,7 +10,7 @@ import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 afterAll(() => closeAll());
-const FLAKY = join(mkdtempSync(join(tmpdir(), "myelin-mcp-")), "flaky.ts");
+const FLAKY = join(mkdtempSync(join(tmpdir(), "meelin-mcp-")), "flaky.ts");
 writeFileSync(FLAKY, `let b="";const d=new TextDecoder();for await(const c of Bun.stdin.stream()){b+=d.decode(c,{stream:true});let i;while((i=b.indexOf("\\n"))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id==null)continue;
 if(m.params?.name==="die"){console.error("boom");process.exit(3)}
 const r=m.method==="initialize"?{protocolVersion:"2025-03-26",serverInfo:{name:"f"}}:m.method==="tools/list"?{tools:["die","ok"].map(name=>({name,inputSchema:{type:"object"}}))}:{content:[{type:"text",text:"東京 "+process.pid}]};
@@ -79,12 +79,12 @@ describe("MCP server", () => {
   test("bad arguments get a usable message and change nothing", async () => {
     const ctx = makeCtx();
     const c = async (name: string, args: any) => { const r = (await ask(ctx, "tools/call", { name, arguments: args })).result; return `${r.isError ? "E " : ""}${r.content[0].text}`; };
-    expect(await c("myelin_search", {})).toBe('E Error: "query" is required');
-    expect(await c("myelin_remember", { kind: "zzz", text: "x" })).toMatch(/must be one of: fact/);
-    expect(await c("myelin_task_comment", { task_id: 99, body: "x" })).toMatch(/no task MY-99/);
-    expect(await c("myelin_task_create", { title: 5 })).toMatch(/must be a string/);
-    expect(await c("myelin_task_list", {})).toBe("Empty.");
-    expect(await c("myelin_task_create", { title: "real" })).toMatch(/^MY-1 created/);
+    expect(await c("meelin_search", {})).toBe('E Error: "query" is required');
+    expect(await c("meelin_remember", { kind: "zzz", text: "x" })).toMatch(/must be one of: fact/);
+    expect(await c("meelin_task_comment", { task_id: 99, body: "x" })).toMatch(/no task MY-99/);
+    expect(await c("meelin_task_create", { title: 5 })).toMatch(/must be a string/);
+    expect(await c("meelin_task_list", {})).toBe("Empty.");
+    expect(await c("meelin_task_create", { title: "real" })).toMatch(/^MY-1 created/);
   });
 });
 

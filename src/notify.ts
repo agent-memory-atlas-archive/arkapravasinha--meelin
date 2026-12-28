@@ -26,9 +26,9 @@ function desktop(title: string, body: string) {
   const os = platform();
   if (os === "darwin") {
     const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').slice(0, 220);
-    Bun.spawn(["osascript", "-e", `display notification "${esc(body)}" with title "Myelin" subtitle "${esc(title)}"`]);
+    Bun.spawn(["osascript", "-e", `display notification "${esc(body)}" with title "Meelin" subtitle "${esc(title)}"`]);
   } else if (os === "linux" && Bun.which("notify-send")) {
-    Bun.spawn(["notify-send", "-a", "Myelin", title, body.slice(0, 400)]);
+    Bun.spawn(["notify-send", "-a", "Meelin", title, body.slice(0, 400)]);
   } else if (os === "win32") {
     Bun.spawn(["powershell", "-NoProfile", "-Command", `[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');` +
       `$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;$n.ShowBalloonTip(5000,'${title.replace(/'/g, "")}','${body.replace(/'/g, "").slice(0, 200)}',0)`]);
@@ -72,7 +72,7 @@ export function startNotifier(ctx: Ctx, label?: string) {
 
 export async function testNotify(ctx: Ctx) {
   const n = ctx.config.notifications;
-  if (n.desktop) desktop("Test", "Myelin notifications work.");
-  for (const w of n.webhooks ?? []) await webhook(w.url, w.format, "Test", "Myelin notifications work.");
-  if (n.ntfy?.topic) await ntfy(n.ntfy.server ?? "https://ntfy.sh", n.ntfy.topic, "Test", "Myelin notifications work.");
+  if (n.desktop) desktop("Test", "Meelin notifications work.");
+  for (const w of n.webhooks ?? []) await webhook(w.url, w.format, "Test", "Meelin notifications work.");
+  if (n.ntfy?.topic) await ntfy(n.ntfy.server ?? "https://ntfy.sh", n.ntfy.topic, "Test", "Meelin notifications work.");
 }

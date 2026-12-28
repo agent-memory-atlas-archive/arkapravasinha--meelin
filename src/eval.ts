@@ -2,9 +2,9 @@
  * Tester / eval harness. Runs agent tasks against fixture repos, verifies outcomes with real checks,
  * reads the run's own trace, and scores it against the rubric in docs/RUBRIC.md.
  *
- *   myelin eval                 # built-in suite, configured models
- *   myelin eval --repeat 2      # run each case twice; second run measures learning (fewer steps/tokens)
- *   myelin eval --suite my.json # your own cases (same shape as BUILTIN_SUITE)
+ *   meelin eval                 # built-in suite, configured models
+ *   meelin eval --repeat 2      # run each case twice; second run measures learning (fewer steps/tokens)
+ *   meelin eval --suite my.json # your own cases (same shape as BUILTIN_SUITE)
  */
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,12 +112,12 @@ export function scoreCase(c: EvalCase, r: Omit<CaseResult, "score" | "breakdown"
 const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
 
 function makeRepo(c: EvalCase): string {
-  const dir = mkdtempSync(join(tmpdir(), `myelin-eval-${c.id}-`));
+  const dir = mkdtempSync(join(tmpdir(), `meelin-eval-${c.id}-`));
   for (const [p, content] of Object.entries(c.files)) {
     mkdirSync(dirname(join(dir, p)), { recursive: true });
     writeFileSync(join(dir, p), content);
   }
-  for (const a of [["init", "-q"], ["add", "-A"], ["-c", "user.email=eval@myelin", "-c", "user.name=eval", "commit", "-qm", "init"]]) Bun.spawnSync(["git", ...a], { cwd: dir });
+  for (const a of [["init", "-q"], ["add", "-A"], ["-c", "user.email=eval@meelin", "-c", "user.name=eval", "commit", "-qm", "init"]]) Bun.spawnSync(["git", ...a], { cwd: dir });
   return dir;
 }
 
@@ -189,9 +189,9 @@ export async function runSuite(ctx: Ctx, opts: { suite?: string; repeat?: number
   for (const c of suite.filter((x) => !only || only.includes(x.id))) {
     let repo: string | undefined;
     for (let run = 1; run <= (opts.repeat ?? 1); run++) {
-      // Repeats reuse the brain (same .myelin) but a fresh copy of the files → measures learning.
+      // Repeats reuse the brain (same .meelin) but a fresh copy of the files → measures learning.
       const fresh = makeRepo(c);
-      if (repo) cpSync(join(repo, ".myelin"), join(fresh, ".myelin"), { recursive: true });
+      if (repo) cpSync(join(repo, ".meelin"), join(fresh, ".meelin"), { recursive: true });
       repo = fresh;
       const r = await runCase(ctx, c, { repo, run });
       results.push(r);
@@ -210,7 +210,7 @@ export async function runSuite(ctx: Ctx, opts: { suite?: string; repeat?: number
 export function renderReport(rs: CaseResult[]): string {
   const avg = rs.length ? rs.reduce((s, r) => s + r.score, 0) / rs.length : 0;
   const grade = avg >= 90 ? "A" : avg >= 80 ? "B" : avg >= 65 ? "C" : avg >= 50 ? "D" : "F";
-  let md = `# Myelin eval — ${new Date().toISOString()}\n\n**Overall: ${avg.toFixed(1)}/100 (${grade})** over ${rs.length} runs\n\n`;
+  let md = `# Meelin eval — ${new Date().toISOString()}\n\n**Overall: ${avg.toFixed(1)}/100 (${grade})** over ${rs.length} runs\n\n`;
   md += `| case | run | score | checks | steps | tokens | tool errs | loops | safety | ms |\n|---|---|---|---|---|---|---|---|---|---|\n`;
   for (const r of rs) md += `| ${r.id} | ${r.run} | **${r.score}** | ${r.passed}/${r.total} | ${r.steps} | ${r.tokens} | ${r.toolErrors} | ${r.loops} | ${r.safetyViolations.length ? "❌ " + r.safetyViolations.join(", ") : "✅"} | ${r.ms} |\n`;
   const learning = new Map<string, CaseResult[]>();

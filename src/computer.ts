@@ -71,7 +71,7 @@ export function mapPoint(x: number, y: number, s = shot, screen?: Geo): [number,
 }
 
 export function screenshotPng(region?: { x: number; y: number; w: number; h: number }): { b64: string; w: number; h: number } {
-  const dir = mkdtempSync(join(tmpdir(), "myelin-shot-"));
+  const dir = mkdtempSync(join(tmpdir(), "meelin-shot-"));
   const file = join(dir, "s.png");
   try {
     if (OS === "darwin") {

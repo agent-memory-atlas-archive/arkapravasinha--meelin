@@ -229,7 +229,7 @@ export async function studyTick(ctx: Ctx, opts: { folders?: number; histories?: 
   return result;
 }
 
-/** Loop until everything is studied (CLI `myelin study --all`). */
+/** Loop until everything is studied (CLI `meelin study --all`). */
 export async function studyAll(ctx: Ctx, onTick?: (r: Awaited<ReturnType<typeof studyTick>>) => void) {
   for (let i = 0; i < 10_000; i++) {
     const r = await studyTick(ctx);

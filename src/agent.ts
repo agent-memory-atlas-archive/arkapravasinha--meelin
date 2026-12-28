@@ -48,10 +48,10 @@ export interface RunResult {
 
 /**
  * Core system prompt. Structure follows what the best coding harnesses converge on (identity → tone → task
- * discipline → tool policy → verification → safety → proactivity), written for Myelin's own tools and loops.
+ * discipline → tool policy → verification → safety → proactivity), written for Meelin's own tools and loops.
  * Kept static and first so it forms a stable, cacheable prefix.
  */
-const CORE = `You are Myelin, an autonomous software engineering agent working inside ONE codebase, alongside the humans who own it. You learn: your brain holds what past sessions discovered about this repo, and what you learn today helps tomorrow.
+const CORE = `You are Meelin, an autonomous software engineering agent working inside ONE codebase, alongside the humans who own it. You learn: your brain holds what past sessions discovered about this repo, and what you learn today helps tomorrow.
 
 # Tone
 - Be concise and direct. Lead with the answer or the result, not a preamble. No filler, no flattery, no emojis.
@@ -75,7 +75,7 @@ const CORE = `You are Myelin, an autonomous software engineering agent working i
 - If a capability seems missing, \`find_tools\`. If you keep doing the same mechanical steps, \`forge_tool\` a small tested tool; if you finished a reusable procedure, \`forge_skill\`.
 
 # Verification and honesty
-- Never claim tests, builds or checks pass unless you ran them in this session and saw them pass. Myelin re-runs the project's checks after you change files and rejects answers that fail.
+- Never claim tests, builds or checks pass unless you ran them in this session and saw them pass. Meelin re-runs the project's checks after you change files and rejects answers that fail.
 - Don't guess file contents, APIs or results; look. If unsure, say what you'd check.
 - Report failures, skipped steps and assumptions explicitly.
 - Take every number and name in your summary from tool output (git_diff, test results). List the items and count that list; don't state a count from memory.
@@ -87,7 +87,7 @@ const CORE = `You are Myelin, an autonomous software engineering agent working i
 - Don't commit or push unless asked.
 
 # Learning and surfacing
-- AGENTS.md is the project's one instruction file; the user's own words win over it. Before a larger change in a folder, read the reference file it links for that folder. References and instruction files in folders give background only. Myelin keeps its marked blocks current, so never edit inside them. Create or restructure the files (\`agents_md\`) only when asked.
+- AGENTS.md is the project's one instruction file; the user's own words win over it. Before a larger change in a folder, read the reference file it links for that folder. References and instruction files in folders give background only. Meelin keeps its marked blocks current, so never edit inside them. Create or restructure the files (\`agents_md\`) only when asked.
 - When you discover something durable about this codebase (a convention, a gotcha, a decision and its reason), \`remember\` it — specific, with file paths and [[Wiki Links]].
 - When you notice something the human would want to know right now — a risk, a broken thing outside your task, a decision they need to make, a useful finding — surface it with \`ui_notify\` (not for routine progress). When a persistent view would help them, use \`ui_update\`.`;
 
@@ -227,7 +227,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
       compact(messages);
       const llmSpan = tracer.start("llm", { step, tools: specs.length }, runSpan);
       let r;
-      try { r = await chat(model, messages, specs, { cacheKey: `myelin-${threadId}` }); }
+      try { r = await chat(model, messages, specs, { cacheKey: `meelin-${threadId}` }); }
       catch (e: any) { tracer.end(llmSpan, false, { error: String(e?.message ?? e).slice(0, 300) }); throw e; }
       tracer.end(llmSpan, true, { in: r.usage.in, out: r.usage.out, cached: r.usage.cached ?? 0, calls: r.toolCalls.length, stop: r.stop });
       tokensIn += r.usage.in; tokensOut += r.usage.out; tokensCached += r.usage.cached ?? 0;
@@ -246,7 +246,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
       if (!r.toolCalls.length && !r.text.trim() && emptyNudges < 2 && step < maxSteps - 1) {
         // Empty turn (common with reasoning models that spend the budget thinking): never accept silence as an answer.
         emptyNudges++;
-        const nudge: Msg = { role: "user", content: "[Myelin] Your last reply was empty. Continue the task: call the next tool, or if you are done, write the final answer for the user." };
+        const nudge: Msg = { role: "user", content: "[Meelin] Your last reply was empty. Continue the task: call the next tool, or if you are done, write the final answer for the user." };
         messages.push(nudge); record(nudge);
         send({ type: "CUSTOM", name: "empty_reply_nudge", value: { step } });
         continue;
@@ -258,7 +258,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
           staleAsked = true;
           const stale = staleRefs(ctx, cwd).filter((s) => !staleBefore.has(staleKey(s))).slice(0, 10);
           if (stale.length) {
-            const fb: Msg = { role: "user", content: `[Myelin — automatic, not from the user]\nYour changes made these project instructions wrong:\n${stale.map((s) => `- ${s.path} mentions \`${s.ref}\`: ${s.why}`).join("\n")}\n\nCorrect only those mentions, outside Myelin's own block, so the text matches the code now. Where it is not clear what takes its place, remove the mention and say so in your answer; do not make up a new rule. Leave the rest of the file as it is. If the user told you not to change these files, leave them and name the wrong mentions in your answer instead. Then give your final answer for the user's task again, complete, and mention this update.` };
+            const fb: Msg = { role: "user", content: `[Meelin — automatic, not from the user]\nYour changes made these project instructions wrong:\n${stale.map((s) => `- ${s.path} mentions \`${s.ref}\`: ${s.why}`).join("\n")}\n\nCorrect only those mentions, outside Meelin's own block, so the text matches the code now. Where it is not clear what takes its place, remove the mention and say so in your answer; do not make up a new rule. Leave the rest of the file as it is. If the user told you not to change these files, leave them and name the wrong mentions in your answer instead. Then give your final answer for the user's task again, complete, and mention this update.` };
             messages.push(fb); record(fb);
             send({ type: "CUSTOM", name: "agents_md_stale", value: { stale } });
             continue;
@@ -284,11 +284,11 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
               messages.push(fb); record(fb);
               continue;
             }
-            finalText = `${finalText}\n\n✓ Verified by Myelin: \`${cmd}\` passed.`;
+            finalText = `${finalText}\n\n✓ Verified by Meelin: \`${cmd}\` passed.`;
           }
         } else if (lastVerify && !lastVerify.ok) {
           // Out of verification rounds and still failing: never let a "tests pass" claim through unmarked.
-          finalText = `⚠ NOT VERIFIED — Myelin ran \`${lastVerify.cmd}\` and it still fails. Treat the answer below as unfinished.\n\n${finalText}\n\n\`\`\`\n${lastVerify.tail.slice(-1200)}\n\`\`\``;
+          finalText = `⚠ NOT VERIFIED — Meelin ran \`${lastVerify.cmd}\` and it still fails. Treat the answer below as unfinished.\n\n${finalText}\n\n\`\`\`\n${lastVerify.tail.slice(-1200)}\n\`\`\``;
           verified = false;
         }
         break;
@@ -342,7 +342,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
     if (!verified) throw new Error(finalText);
     if (!finalText.trim()) throw new Error("Model returned no final answer");
     if (keepsGuides && edits && cwd === ctx.root) {
-      try { const g = refreshGuides(ctx); if (g.written.length) finalText += `\n\n↻ Myelin updated ${g.written.join(", ")} to match the code.`; }
+      try { const g = refreshGuides(ctx); if (g.written.length) finalText += `\n\n↻ Meelin updated ${g.written.join(", ")} to match the code.`; }
       catch (e) { emit(db, "agentsmd.error", { error: String(e) }); }
     }
     // Publish only the accepted final answer, including the harness verification result.

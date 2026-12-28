@@ -8,7 +8,7 @@
  *
  * Safety: jobs created by an agent start `paused` and need a human to enable them. Overlapping runs are skipped.
  * After `maxFailures` consecutive failures a job auto-pauses, notifies, and writes a pitfall memory so agents learn.
- * Claiming is atomic (UPDATE … WHERE next_run=?) so several `myelin serve` processes never double-run a job.
+ * Claiming is atomic (UPDATE … WHERE next_run=?) so several `meelin serve` processes never double-run a job.
  */
 import type { Ctx } from "./config";
 import { openDb, emit } from "./db";

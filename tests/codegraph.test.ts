@@ -140,7 +140,7 @@ describe("incremental store", () => {
     expect(syncGraph(ctx).removed).toBe(1);
     expect(graphQuery(ctx, "callers", "foo")).not.toContain("viaNs");
     // a separate checkout (e.g. a task worktree) is indexed under its own root
-    const wt = mkdtempSync(join(tmpdir(), "myelin-wt-"));
+    const wt = mkdtempSync(join(tmpdir(), "meelin-wt-"));
     cpSync(join(ctx.root, "src"), join(wt, "src"), { recursive: true });
     writeFileSync(join(wt, "src/extra.ts"), 'import { foo } from "./a";\nexport const inWorktree = () => foo();\n');
     expect(graphQuery(ctx, "callers", "foo", { root: wt })).toContain("inWorktree");

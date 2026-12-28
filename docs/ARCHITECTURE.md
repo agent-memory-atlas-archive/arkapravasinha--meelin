@@ -1,10 +1,10 @@
-# Myelin — Architecture Map
+# Meelin — Architecture Map
 
-> **Myelin**: the sheath that makes neurons fire fast — and thickens on pathways
+> **Meelin**, after myelin: the sheath that makes neurons fire fast — and thickens on pathways
 > that get used. That is the product: a coding harness that gets *faster and
 > smarter the more one codebase uses it*.
 
-CLI: `myelin` · Data: `.myelin/` inside the repo · Runtime: one Bun process, no libraries from npm.
+CLI: `meelin` · Data: `.meelin/` inside the repo · Runtime: one Bun process, no libraries from npm.
 
 ---
 
@@ -35,7 +35,7 @@ Jira/email/meetings + async kanban with multi-agent roles + learning loop.
 | Agentic Harness Engineering / Self-Harness / Retrospective Harness Opt. (2026) | agent edits own tools, middleware, memory from trajectories | offline benchmark loops, not shipped |
 | Claude Code / Codex | skills folder, user writes them | agent doesn't author+validate them itself |
 
-**Verdict:** "self-improving" by itself is **not** novel. Myelin's novel part is the **combination**:
+**Verdict:** "self-improving" by itself is **not** novel. Meelin's novel part is the **combination**:
 1. **Safe evolution pipeline**: least-privilege capabilities → static gate → OS sandbox → mandatory tests → policy/human approval → telemetry → auto-disable/rollback. Prior systems trust generated code.
 2. **Evolution grounded in team knowledge**, not just own traces: Jira, email and meeting decisions feed memories and skills.
 3. **Self-improvement as board work**: proposals show up as cards with diffs and test reports; humans review them like PRs.
@@ -47,11 +47,11 @@ Jira/email/meetings + async kanban with multi-agent roles + learning loop.
 | Artifact | Trigger | Lives in |
 |---|---|---|
 | **Memory** (fact/lesson/pitfall/decision) | every session reflection, meeting/Jira ingest | `memories` + `MEMORY.md` |
-| **Skill** (markdown playbook, lazy-loaded by relevance) | same multi-step pattern succeeds ≥2×, or a failure is fixed | `.myelin/skills/<name>/SKILL.md` |
-| **Tool** (executable, schema, tests) | repeated tool-call sequence, or agent asks `forge_tool` | `.myelin/tools/<name>/` |
+| **Skill** (markdown playbook, lazy-loaded by relevance) | same multi-step pattern succeeds ≥2×, or a failure is fixed | `.meelin/skills/<name>/SKILL.md` |
+| **Tool** (executable, schema, tests) | repeated tool-call sequence, or agent asks `forge_tool` | `.meelin/tools/<name>/` |
 | **Search weights** | files edited in successful sessions | `file_affinity` |
 
-`myelin evolve` (also runs nightly in `serve`): mines recent sessions → proposes skills/tools →
+`meelin evolve` (also runs nightly in `serve`): mines recent sessions → proposes skills/tools →
 gate → cards on the board → after approval, tracks success rate, rolls back regressions.
 
 ## 2. Stack decision
@@ -63,12 +63,12 @@ gate → cards on the board → after approval, tracks success rate, rolls back 
 | Vectors | float32 BLOB + brute-force cosine (optional) | <200k chunks scans in ms; swap to sqlite-vec when bigger. Works with **no** embeddings (BM25-only) too. |
 | Providers | 2 adapters: **OpenAI-compatible** + **Anthropic** | covers OpenAI, OpenRouter, Groq, Together, DeepSeek, Mistral, Gemini(OpenAI endpoint), Ollama, LM Studio, vLLM, llama.cpp, Bedrock/Azure gateways. |
 | UI | Vanilla HTML/JS served by same process | no build step, loads instantly. |
-| Interop | **MCP server** (stdio) | Claude Code / Cursor / Codex can use Myelin's search + brain + board. |
+| Interop | **MCP server** (stdio) | Claude Code / Cursor / Codex can use Meelin's search + brain + board. |
 
 ## 3. System map
 
 ```
-                    ┌──────────────────────── myelin (one Bun process) ────────────────────────┐
+                    ┌──────────────────────── meelin (one Bun process) ────────────────────────┐
   CLI / TUI  ─────► │  cli.ts                                                                  │
   Dashboard  ─HTTP─►│  server.ts  (REST + SSE)  ──► web/index.html (Kanban · Search · Brain)   │
   Claude Code ─MCP─►│  mcp.ts     (stdio JSON-RPC)                                             │
@@ -100,7 +100,7 @@ gate → cards on the board → after approval, tracks success rate, rolls back 
                     │          connectors/jira.ts · email.ts · meetings.ts (scheduled sync)    │
                     │  LEARN:  reflect.ts — after every session: extract lessons, dedupe,      │
                     │          reinforce/decay, update file affinity, export MEMORY.md         │
-                    └──────────────────────────────── .myelin/brain.db ────────────────────────┘
+                    └──────────────────────────────── .meelin/brain.db ────────────────────────┘
 ```
 
 ## 4. Learning loop (the "brain")
@@ -115,7 +115,7 @@ gate → cards on the board → after approval, tracks success rate, rolls back 
    `file_affinity(term, path, weight)`. Future queries sharing terms boost those files.
    → search improves with use, no training required.
 5. **Recall**: every agent turn starts with top-K memories + top-K code hits for the task.
-6. **Human-readable**: `.myelin/MEMORY.md` regenerated — reviewable, committable, editable.
+6. **Human-readable**: `.meelin/MEMORY.md` regenerated — reviewable, committable, editable.
 
 ## 5. Multi-agent collaboration
 
@@ -144,7 +144,7 @@ Events stream over SSE → board updates live.
 | Meetings | folder of `.vtt/.srt/.txt/.md` (Zoom/Teams/Meet/Otter exports) | `docs(kind=meeting)` + LLM extracts decisions → memories, action items → backlog tasks |
 | Sessions | own transcripts | memories via reflection |
 
-All connectors: incremental (cursor/hash), run on `myelin sync` or scheduler in `serve`.
+All connectors: incremental (cursor/hash), run on `meelin sync` or scheduler in `serve`.
 
 ## 8. Speed budget
 
@@ -168,7 +168,7 @@ and **forge** a reusable tool. No other harness ships this with a safety pipelin
              check, size      in OS sandbox    dashboard   as tool
 ```
 
-- **Tool = folder** `.myelin/tools/<name>/` → `tool.json` (name, description, JSON schema,
+- **Tool = folder** `.meelin/tools/<name>/` → `tool.json` (name, description, JSON schema,
   `capabilities: [read|write|net|exec]`, `examples: [{input, expect_contains}]`) + `run.ts` or `run.sh`.
   Protocol: JSON args on stdin → stdout result. Language-agnostic.
 - **Capabilities are least-privilege**: declared upfront; static gate rejects code that uses
