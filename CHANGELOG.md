@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 (2026-12-29)
+
+### Fixed and improved
+
+- The dashboard chat shows replies while they are written, with a live working line (bce481a)
+- Setup works without a terminal, with piped answers or none (56e932d)
+
 ## 0.3.1 (2026-12-29)
 
 ### Fixed and improved
