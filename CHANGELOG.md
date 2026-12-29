@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-29)
+
+### New
+
+- Complete commands in the chat, plain exit, and an opening animation (10d5b92)
+- Stream answers in the terminal, with a live status line (441ddde)
+
+### Fixed and improved
+
+- Stop commands on Windows together with what they started (4e790c4)
+
 ## 0.2.0 (2026-12-29)
 
 ### New
