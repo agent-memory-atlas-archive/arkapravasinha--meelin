@@ -25,3 +25,16 @@ export function grepPath(): string | null {
 
 /** Names Windows reads as another name: "x." and "x " as "x", "x:stream" as part of x, "GIT~1" as ".git". */
 export const aliasName = (name: string) => /[. ]$|:|~\d/.test(name) && name !== "." && name !== "..";
+
+/** Stop a process and everything it started: stopping only the shell would leave the test run behind it alive. */
+export function killTree(pid: number) {
+  if (WINDOWS) { Bun.spawnSync(["taskkill", "/T", "/F", "/PID", String(pid)]); return; }
+  const kids = new Map<number, number[]>();
+  for (const l of Bun.spawnSync(["ps", "-Ao", "pid=,ppid="]).stdout.toString().split("\n")) {
+    const [p, parent] = l.trim().split(/\s+/).map(Number);
+    if (p) kids.set(parent, [...(kids.get(parent) ?? []), p]);
+  }
+  const all = [pid];
+  for (const p of all) all.push(...(kids.get(p) ?? []));
+  for (const p of all.reverse()) try { process.kill(p); } catch {} // already gone
+}

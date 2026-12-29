@@ -9,6 +9,7 @@ import { basename } from "node:path";
 import type { Ctx, Role } from "./config";
 import { openDb, emit, emitLive, brainPath } from "./db";
 import { chat, resolveModel, type Msg, type ToolSpec, type ToolCall } from "./providers";
+import type { Delta } from "./stream";
 import { allTools, type ToolEnv } from "./tools";
 import { selectTools } from "./toolindex";
 import { recall, formatMemories } from "./brain";
@@ -31,6 +32,11 @@ export interface RunOpts {
   maxSteps?: number;
   extraSystem?: string;
   onEvent?: (e: AgUiEvent) => void;
+  /**
+   * Report the model's text while it is written, as CUSTOM "draft" events, to `onEvent` only. A draft is not an answer yet:
+   * the checks may still reject it. The accepted text follows as TEXT_MESSAGE_CONTENT.
+   */
+  stream?: boolean;
   ask?: (question: string) => Promise<boolean>; // interactive approval (CLI tty)
   signal?: AbortSignal;
   readonly?: boolean;  // sub-agents run read-only
@@ -197,6 +203,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
 
   send({ type: "RUN_STARTED", threadId, runId });
   emit(db, "session.started", { sessionId, role, taskId: opts.taskId });
+  const onDelta = opts.stream && opts.onEvent ? (d: Delta) => opts.onEvent!({ type: "CUSTOM", name: "draft", value: d }) : undefined;
   let finalText = "";
   let tokensIn = 0, tokensOut = 0, tokensCached = 0;
   let stepLimit = false;
@@ -227,7 +234,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
       compact(messages);
       const llmSpan = tracer.start("llm", { step, tools: specs.length }, runSpan);
       let r;
-      try { r = await chat(model, messages, specs, { cacheKey: `meelin-${threadId}` }); }
+      try { r = await chat(model, messages, specs, { cacheKey: `meelin-${threadId}`, signal: opts.signal, onDelta }); }
       catch (e: any) { tracer.end(llmSpan, false, { error: String(e?.message ?? e).slice(0, 300) }); throw e; }
       tracer.end(llmSpan, true, { in: r.usage.in, out: r.usage.out, cached: r.usage.cached ?? 0, calls: r.toolCalls.length, stop: r.stop });
       tokensIn += r.usage.in; tokensOut += r.usage.out; tokensCached += r.usage.cached ?? 0;
@@ -271,8 +278,10 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
           const cmd = detectVerifyCommand(ctx, cwd, env.filesWritten);
           if (cmd) {
             verifiedAt = writes;
+            send({ type: "CUSTOM", name: "verifying", value: { cmd } });
             const vSpan = tracer.start("verify", { cmd }, runSpan);
-            const v = await runVerify(cmd, cwd);
+            const v = await runVerify(cmd, cwd, opts.signal);
+            if (opts.signal?.aborted) throw new Error("aborted");
             v.tail = redact(v.tail);
             tracer.end(vSpan, v.ok, { code: v.code, ms: v.ms });
             send({ type: "CUSTOM", name: "verification", value: { cmd, ok: v.ok, code: v.code, ms: v.ms, tail: v.tail.slice(-1500) } });
@@ -313,6 +322,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
         if (toolOk && call.name === "todo_write") plan = call.args?.items ?? null;
         if (toolOk && ["write_file", "edit_file", "multi_edit", "apply_patch", "bash"].includes(call.name)) edits++;
         if (call.name === "delegate" && result.includes("Changes applied to the workspace")) edits++;
+        if (opts.signal?.aborted) result += "\n(stopped by the user)";
         // Images (screenshots): keep the tool result textual, attach the image as a user turn.
         const images: string[] = [];
         result = result.replace(/\[\[image:([A-Za-z0-9+/=]+)\]\]/g, (_, b64) => { images.push(b64); return "(screenshot attached below)"; });
@@ -366,6 +376,7 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
 async function executeTool(ctx: Ctx, env: ToolEnv, tools: Map<string, any>, call: ToolCall, send: (e: AgUiEvent) => void, tracer: Tracer, parent: number): Promise<string> {
   const tool = tools.get(call.name);
   if (!tool) return `Error: unknown tool ${call.name}. Use find_tools to discover tools.`;
+  if (env.signal?.aborted) return `Error: ${call.name} did not run: stopped by the user.`;
   if (call.invalid) return `Error: ${call.name} did not run: ${call.invalid}.`;
   if (env.readonly && !tool.caps.every((c: string) => c === "read")) return `Denied: this is a read-only sub-agent; ${call.name} changes state. Report what should change instead.`;
   const { decision, rule } = decide(ctx, tool, call.args);

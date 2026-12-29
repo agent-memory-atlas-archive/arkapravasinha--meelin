@@ -1,6 +1,6 @@
 import { lstatSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { WINDOWS, aliasName, gitBash, grepPath, relPath, slashed } from "./platform";
+import { WINDOWS, aliasName, gitBash, grepPath, killTree, relPath, slashed } from "./platform";
 import type { Ctx } from "./config";
 import { openDb, emit } from "./db";
 import type { ToolSpec } from "./providers";
@@ -92,12 +92,15 @@ export function shellArgv(cmd: string): string[] {
   return [Bun.which("pwsh") ?? "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd];
 }
 
-export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}) {
+export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}, signal?: AbortSignal) {
   const proc = Bun.spawn(shellArgv(cmd), { cwd, env: { ...scrubbedEnv(), ...extraEnv }, stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const kill = () => killTree(proc.pid);
+  const timer = setTimeout(kill, timeoutMs);
+  signal?.addEventListener("abort", kill, { once: true });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   const code = await proc.exited;
   clearTimeout(timer);
+  signal?.removeEventListener("abort", kill);
   return { code, out, err };
 }
 
@@ -209,7 +212,7 @@ export const BUILTIN: Tool[] = [
     async run(a, env) {
       const bad = dangerousCommand(a.command);
       if (bad) throw new Error(`Refused dangerous command (matches ${bad}). Ask the human to run it.`);
-      const r = await runShell(a.command, env.cwd, Math.min(600, a.timeout_s ?? 120) * 1000);
+      const r = await runShell(a.command, env.cwd, Math.min(600, a.timeout_s ?? 120) * 1000, {}, env.signal);
       return cap(`exit ${r.code}\n${r.out}${r.err ? `\n[stderr]\n${r.err}` : ""}`);
     },
   },

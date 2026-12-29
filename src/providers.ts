@@ -1,5 +1,6 @@
 import type { Ctx, ProviderConfig, Role } from "./config";
 import { PRESETS, expandEnv, resolveBase } from "./presets";
+import { StreamError, anthropicBuilder, openAIBuilder, readEvents, type Builder, type OnDelta } from "./stream";
 
 /** invalid: the arguments never arrived whole (bad JSON, or cut off at the output limit); the call must not run. */
 export interface ToolCall { id: string; name: string; args: any; invalid?: string }
@@ -72,7 +73,14 @@ const CALL_TIMEOUT_MS = (Number(process.env.MEELIN_LLM_TIMEOUT_S) || 1800) * 100
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 
-async function post(cfg: ProviderConfig, path: string, headers: Record<string, string>, body: any, retries = 3): Promise<any> {
+interface PostOpts {
+  retries?: number;
+  signal?: AbortSignal;
+  /** Read the reply as a stream when the server sends one. A server that answers in one piece is fine too. */
+  stream?: { on: OnDelta; build: (on: OnDelta) => Builder };
+}
+
+async function post(cfg: ProviderConfig, path: string, headers: Record<string, string>, body: any, { retries = 3, signal, stream }: PostOpts = {}): Promise<any> {
   const target = url(cfg, path);
   const where = new URL(target).origin;
   for (let attempt = 0; ; attempt++) {
@@ -80,14 +88,25 @@ async function post(cfg: ProviderConfig, path: string, headers: Record<string, s
       const s = Number(retryAfter);
       await Bun.sleep(s > 0 ? Math.min(s, 60) * 1000 : 500 * 2 ** attempt + Math.random() * 250);
     };
-    let res: Response, text: string;
+    let res: Response, text: string, shown = false;
+    const restart = () => { if (shown) stream!.on({ kind: "restart" }); };
     try {
-      res = await fetch(target, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS), timeout: false } as RequestInit);
+      res = await fetch(target, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]) : AbortSignal.timeout(CALL_TIMEOUT_MS), timeout: false } as RequestInit);
+      if (stream && res.ok && res.body && res.headers.get("content-type")?.includes("event-stream")) {
+        const data = await readEvents(res.body as any, stream.build((d) => { shown ||= d.kind === "text"; stream.on(d); }));
+        if (!data) throw new Error("the reply ended too early");
+        return data;
+      }
       text = await res.text();
     } catch (e: any) {
+      if (signal?.aborted) throw new Error("aborted");
+      if (e instanceof StreamError) {
+        if ((e.status === 429 || e.status >= 500) && attempt < retries) { restart(); await again(); continue; }
+        throw new HttpError(e.status, `${e.status} from ${target.split("?")[0]}: ${e.message.slice(0, 500)}`);
+      }
       if (e?.name === "TimeoutError") throw new Error(`No reply from ${where} within ${CALL_TIMEOUT_MS / 1000}s (raise MEELIN_LLM_TIMEOUT_S for slow local models)`);
       if (/ConnectionRefused|ECONNREFUSED|ENOTFOUND|FailedToOpenSocket/i.test(`${e?.code} ${e?.name}`)) throw new Error(`Cannot reach ${where}: is the server running and the address right?`);
-      if (attempt < 1) { await again(); continue; } // dropped connection: once more
+      if (attempt < 1) { restart(); await again(); continue; } // dropped connection: once more
       throw new Error(`Connection to ${where} failed: ${e?.message ?? e}`);
     }
     let data: any, parsed = true;
@@ -108,19 +127,20 @@ async function post(cfg: ProviderConfig, path: string, headers: Record<string, s
 /** Parameters a given model refused, so each is only tried once per process. */
 const refused = new Map<string, Set<string>>();
 /** "OpenAI-compatible" servers differ in which optional parameters they take. Adjust to what the server says it wants. */
-async function postOpenAI(m: ModelRef, body: any): Promise<any> {
+async function postOpenAI(m: ModelRef, body: any, opts: PostOpts): Promise<any> {
   const id = `${m.cfg.baseUrl}|${m.model}`;
   const no = refused.get(id) ?? new Set<string>();
   const drop = (p: string) => {
     if (p === "max_tokens" && body.max_tokens != null) body.max_completion_tokens = body.max_tokens;
     delete body[p];
+    if (p === "stream") delete body.stream_options;
   };
   no.forEach(drop);
   for (;;) {
-    try { return await post(m.cfg, "/chat/completions", authHeaders(m.cfg), body); }
+    try { return await post(m.cfg, "/chat/completions", authHeaders(m.cfg), body, opts); }
     catch (e: any) {
       if (!(e instanceof HttpError) || (e.status !== 400 && e.status !== 422)) throw e;
-      const p = ["max_tokens", "temperature", "response_format", "prompt_cache_key"].find((k) => body[k] != null && new RegExp(`\\b${k}\\b`).test(e.message));
+      const p = ["max_tokens", "temperature", "response_format", "prompt_cache_key", "stream_options", "stream"].find((k) => body[k] != null && new RegExp(`\\b${k}\\b`).test(e.message));
       if (!p) throw e;
       drop(p); no.add(p); refused.set(id, no);
     }
@@ -162,7 +182,8 @@ async function chatOpenAI(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: Cha
   if (opts.json) body.response_format = { type: "json_object" };
   // OpenAI caches prompt prefixes ≥1024 tokens automatically; a stable per-session key improves hit rates.
   if (opts.cacheKey && /api\.openai\.com/.test(m.cfg.baseUrl)) body.prompt_cache_key = opts.cacheKey;
-  const data = await postOpenAI(m, body);
+  if (opts.onDelta) { body.stream = true; body.stream_options = { include_usage: true }; }
+  const data = await postOpenAI(m, body, { signal: opts.signal, stream: opts.onDelta && { on: opts.onDelta, build: openAIBuilder } });
   const choice = data.choices?.[0] ?? {};
   const msg = choice.message ?? {};
   return {
@@ -212,24 +233,26 @@ async function chatAnthropic(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: 
     body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
     body.tools[body.tools.length - 1].cache_control = { type: "ephemeral" };
   }
+  if (opts.onDelta) body.stream = true;
+  const how: PostOpts = { signal: opts.signal, stream: opts.onDelta && { on: opts.onDelta, build: anthropicBuilder } };
   let data: any;
   if (vertex) {
     // Claude on Vertex: model in URL, anthropic_version in body, OAuth bearer token.
     delete body.model;
     body.anthropic_version = "vertex-2023-10-16";
-    data = await post(m.cfg, `/${m.model}:rawPredict`, authHeaders(m.cfg), body);
+    data = await post(m.cfg, `/${m.model}:${body.stream ? "streamRawPredict" : "rawPredict"}`, authHeaders(m.cfg), body, how);
   } else {
-    data = await post(m.cfg, "/messages", { "anthropic-version": "2023-06-01", ...authHeaders(m.cfg, "x-api-key") }, body);
+    data = await post(m.cfg, "/messages", { "anthropic-version": "2023-06-01", ...authHeaders(m.cfg, "x-api-key") }, body, how);
   }
   const text = (data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-  const toolCalls = (data.content ?? []).filter((b: any) => b.type === "tool_use").map((b: any) => ({ id: b.id, name: b.name, args: b.input ?? {} }) as ToolCall);
+  const toolCalls = (data.content ?? []).filter((b: any) => b.type === "tool_use").map((b: any) => ({ id: b.id, name: b.name, ...toolArgs(b.input, data.stop_reason === "max_tokens") }) as ToolCall);
   if (data.stop_reason === "max_tokens" && data.content?.at(-1)?.type === "tool_use") toolCalls.at(-1)!.invalid = cutOff;
   const u = data.usage ?? {};
   const cached = u.cache_read_input_tokens ?? 0, cacheWrite = u.cache_creation_input_tokens ?? 0;
   return { text, toolCalls, usage: { in: (u.input_tokens ?? 0) + cached + cacheWrite, out: u.output_tokens ?? 0, cached, cacheWrite }, stop: data.stop_reason ?? "" };
 }
 
-export interface ChatOpts { maxTokens?: number; temperature?: number; json?: boolean; cacheKey?: string }
+export interface ChatOpts { maxTokens?: number; temperature?: number; json?: boolean; cacheKey?: string; signal?: AbortSignal; /** Ask for a streamed reply and report it piece by piece. The result is the same. */ onDelta?: OnDelta }
 
 export type ChatFn = (m: ModelRef, msgs: Msg[], tools?: ToolSpec[], opts?: ChatOpts) => Promise<ChatResult>;
 

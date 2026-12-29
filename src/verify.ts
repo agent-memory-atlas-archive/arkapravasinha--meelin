@@ -29,9 +29,9 @@ export function detectVerifyCommand(ctx: Ctx, cwd: string, written: Iterable<str
   return null;
 }
 
-export async function runVerify(cmd: string, cwd: string) {
+export async function runVerify(cmd: string, cwd: string, signal?: AbortSignal) {
   const t0 = Date.now();
-  const r = await runShell(cmd, cwd, 180_000, { CI: "1", NO_COLOR: "1" });
+  const r = await runShell(cmd, cwd, 180_000, { CI: "1", NO_COLOR: "1" }, signal);
   const out = (r.out + "\n" + r.err).replace(/\x1b\[[0-9;]*m/g, "").trim();
   return { ok: r.code === 0, code: r.code, ms: Date.now() - t0, tail: out.length > 3500 ? "…" + out.slice(-3500) : out };
 }

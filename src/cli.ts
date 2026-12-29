@@ -7,7 +7,8 @@ import { ROLES, unknownProviders, validateConfig } from "./configapi";
 import { openDb, kvGet, kvSet } from "./db";
 import { indexCode } from "./indexer";
 import { search, formatHits } from "./search";
-import { runAgent, type AgUiEvent } from "./agent";
+import { runAgent, type RunOpts } from "./agent";
+import { LivePrinter } from "./live";
 import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
 import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
 import { drain } from "./orchestrator";
@@ -116,25 +117,29 @@ function saveConfig(ctx: Ctx, mutate: (cfg: any) => void, scope: "workspace" | "
 const CHAT_ROLES = ROLES.filter((r) => r !== "embedder");
 const showModels = (ctx: Ctx) => ROLES.map((r) => `${r.padEnd(10)} ${ctx.config.models[r] || c.d(r === "embedder" ? "off (keyword search only)" : `same as default`)}`).join("\n");
 
-async function confirmTty(q: string): Promise<boolean> {
+async function confirmTty(q: string, signal?: AbortSignal): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const a = await rl.question(`\n${c.y("⚠ approval")} ${q}\n  allow? [y/N] `);
-  rl.close();
-  return /^y(es)?$/i.test(a.trim());
+  try { return /^y(es)?$/i.test((await rl.question(`\n${c.y("⚠ approval")} ${q}\n  allow? [y/N] `, signal ? { signal } : {})).trim()); }
+  catch { return false; } // stopped with Ctrl-C
+  finally { rl.close(); }
 }
 
-function printer() {
-  return (e: AgUiEvent) => {
-    if (e.type === "TEXT_MESSAGE_CONTENT") process.stdout.write(`\n${e.delta}\n`);
-    else if (e.type === "TOOL_CALL_START") process.stdout.write(c.d(`  ↳ ${e.toolCallName} `));
-    else if (e.type === "TOOL_CALL_ARGS") process.stdout.write(c.d(`${String(e.delta).slice(0, 110)}\n`));
-    else if (e.type === "TOOL_CALL_RESULT" && String(e.content).startsWith("Error")) process.stdout.write(c.r(`    ${String(e.content).slice(0, 200)}\n`));
-    else if (e.type === "CUSTOM" && e.name === "approval_requested") process.stdout.write(c.y(`  ⏸ waiting for approval #${e.value.approvalId} (dashboard or: meelin approve ${e.value.approvalId})\n`));
-    else if (e.type === "CUSTOM" && e.name === "subagent" && !e.value.detail) process.stdout.write(c.d(`    ${{ running: "▸", done: "✓", failed: "✗" }[e.value.state as string]} helper ${e.value.n}/${e.value.total} ${e.value.title}\n`));
-    else if (e.type === "CUSTOM" && e.name === "loop_guard") process.stdout.write(c.m(`  ⟲ ${e.value.nudge}\n`));
-    else if (e.type === "RUN_ERROR") process.stdout.write(c.r(`\nerror: ${e.message}\n`));
+/** Run the agent in this terminal: text as it is written, a status line, and Ctrl-C to stop the reply (twice to quit). */
+async function runHere(ctx: Ctx, o: Pick<RunOpts, "prompt" | "role" | "history">) {
+  const input = process.stdin, keys = !!input.isTTY && !!process.stdout.isTTY, stop = new AbortController();
+  const ui = new LivePrinter(process.stdout, c, keys ? "Ctrl-C stops" : "");
+  const onKey = (b: Buffer | string) => {
+    if (!String(b).includes("\x03")) return;
+    if (stop.signal.aborted) { ui.stop(); input.setRawMode(false); process.exit(130); }
+    stop.abort();
   };
+  const listen = () => { if (keys) { input.setRawMode(true); input.on("data", onKey); input.resume(); } };
+  const mute = () => { if (keys) { input.off("data", onKey); input.setRawMode(false); input.pause(); } };
+  const ask = (q: string) => ui.during(async () => { mute(); try { return await confirmTty(q, stop.signal); } finally { listen(); } });
+  listen(); ui.start();
+  try { return await runAgent(ctx, { ...o, signal: stop.signal, stream: ui.live, onEvent: ui.on, ask }); }
+  finally { ui.stop(); mute(); }
 }
 
 /** Run one of Meelin's own commands from the chat, with the terminal to itself. Ctrl-C stops the command, not the chat. */
@@ -147,18 +152,25 @@ async function runOwn(args: string[], cwd: string) {
 
 async function chatRepl(ctx: Ctx, role: string) {
   console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · type / for commands`)}`);
-  const rl = createInterface({ input: process.stdin, output: process.stdout, completer: complete });
-  const stopMenu = slashMenu(rl, process.stdin, process.stdout, c.d);
   const chosen: Partial<Record<Role, string>> = {}; // models picked with /model: this chat only
-  // Piped lines wait their turn. In a terminal, what is typed while something else runs is not for the chat (an approval's "y").
-  const waiting: string[] = [];
-  let next: ((line: string | null) => void) | null = null, closed = false;
-  rl.on("line", (l) => { if (next) { next(l); next = null; } else if (!process.stdin.isTTY) waiting.push(l); });
-  rl.on("close", () => { closed = true; next?.(null); });
+  // In a terminal the prompt is closed while something else runs, so that nothing else reads the keys then.
+  // Piped lines share one reader and wait their turn.
+  const tty = !!process.stdin.isTTY, waiting: string[] = [];
+  let next: ((line: string | null) => void) | null = null, ended = false, typed: string[] = [];
+  let rl: any = null, stopMenu = () => {};
+  const open = () => {
+    if (rl || ended) return;
+    const own = rl = createInterface({ input: process.stdin, output: process.stdout, completer: complete, history: typed, historySize: 200 } as any);
+    stopMenu = slashMenu(own, process.stdin, process.stdout, c.d);
+    own.on("line", (l: string) => { if (next) { const n = next; next = null; n(l); } else if (!tty) waiting.push(l); });
+    own.on("close", () => { if (rl !== own) return; ended = true; next?.(null); });
+  };
+  const shut = () => { if (!tty || !rl) return; const own = rl; typed = own.history ?? typed; stopMenu(); rl = null; own.close(); };
   const read = () => {
     console.log();
+    open();
     if (waiting.length) return Promise.resolve(waiting.shift()!);
-    if (closed) return Promise.resolve(null);
+    if (ended) return Promise.resolve(null);
     return new Promise<string | null>((done) => { next = done; rl.setPrompt(c.cy("› ")); rl.prompt(); });
   };
   let history: any[] = [];
@@ -170,11 +182,8 @@ async function chatRepl(ctx: Ctx, role: string) {
     const slash = parseSlash(q);
     if (slash?.name === "exit") break;
     if (slash?.run) {
-      if (!closed) rl.pause();
-      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      shut();
       await runOwn(slash.run, ctx.root);
-      if (process.stdin.isTTY) process.stdin.setRawMode(true);
-      if (!closed) rl.resume();
       try { reloadCtx(ctx); Object.assign(ctx.config.models, chosen); } catch (e: any) { console.log(c.r(e.message)); } // the command may have changed settings
       continue;
     }
@@ -194,14 +203,15 @@ async function chatRepl(ctx: Ctx, role: string) {
       }
       continue;
     }
-    if (!closed) rl.pause();
-    const r = await runAgent(ctx, { prompt: q, role: role as any, history, onEvent: printer(), ask: confirmTty });
-    if (!closed) rl.resume();
+    shut();
+    const r = await runHere(ctx, { prompt: q, role: role as any, history });
     history = r.messages.slice(1).filter((m) => m.role !== "system");
+    // A run that was stopped or failed can end on a tool result. Close that turn, or the next message would count as part of it.
+    if (r.status === "error" && history.at(-1)?.role !== "assistant") history.push({ role: "assistant", content: `(stopped: ${r.error})` });
     reflectPending(ctx).catch(() => {});
   }
   stopMenu();
-  rl.close();
+  rl?.close();
 }
 
 /* ------------------------------------------------------------------ setup wizard */
@@ -314,7 +324,7 @@ async function main() {
     }
     case "chat": return chatRepl(ctx, String(f.role ?? "default"));
     case "run": {
-      const r = await runAgent(ctx, { prompt: pos.join(" "), role: (f.role as any) ?? "default", onEvent: printer(), ask: confirmTty });
+      const r = await runHere(ctx, { prompt: pos.join(" "), role: (f.role as any) ?? "default" });
       await reflectPending(ctx).catch(() => {});
       process.exitCode = r.status === "error" ? 1 : 0;
       return;
@@ -617,7 +627,7 @@ async function main() {
     default:
       // Bare text = one-shot run: `meelin fix the flaky test`
       if (cmd && !cmd.startsWith("-")) {
-        const result = await runAgent(ctx, { prompt: [cmd, ...rest].join(" "), onEvent: printer(), ask: confirmTty });
+        const result = await runHere(ctx, { prompt: [cmd, ...rest].join(" ") });
         await reflectPending(ctx).catch(() => {});
         if (result.status === "error") process.exitCode = 1;
         return;

@@ -132,6 +132,7 @@ meelin work                            # let agents work through the board
 | | |
 |---|---|
 | **Dashboard** | Overview, task board, chat, approvals, brain graph, search, learning, forge, traces, jobs and settings. Light and dark, computer and phone |
+| **Terminal chat** | Answers appear as they are written, with a line below that says what Meelin is doing. `/` lists the commands, Ctrl-C stops a reply |
 | **Parallel agents** | An agent splits its work between helpers, or cards run side by side, each in its own git worktree with a reviewer |
 | **Code graph** | Callers, callees, impact and unused code for TS/JS, Python, Go, Rust, Java, C/C++ and Ruby |
 | **Brains** | One per project, one global, and connections between projects when you want them |
