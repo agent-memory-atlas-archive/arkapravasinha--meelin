@@ -1,5 +1,6 @@
 /** Slash commands of the interactive chat: the list shown while typing "/", and what each one runs. */
 import { clearScreenDown, cursorTo, moveCursor } from "node:readline";
+import { PassThrough } from "node:stream";
 
 export interface Slash {
   name: string;
@@ -47,6 +48,9 @@ const ALIAS: Record<string, string> = { config: "settings", quit: "exit", forge:
 /** Split a command line on spaces, keeping "quoted parts" together. */
 export const words = (s: string) => [...s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
 
+/** "exit" and "quit" alone leave the chat, as in a shell. */
+export const isExit = (line: string) => /^(exit|quit|:q)$/i.test(line.trim());
+
 /** null: not a slash command, so it is a message for the agent. A path such as /etc/hosts is a message too. */
 export function parseSlash(line: string): { cmd?: Slash; name: string; rest: string; run?: string[] } | null {
   const m = line.match(/^\/([\w?-]*)(?:\s+([\s\S]*))?$/);
@@ -59,41 +63,130 @@ export function parseSlash(line: string): { cmd?: Slash; name: string; rest: str
   return { cmd, name, rest, run: [...cmd.cli, ...(args.length ? args : cmd.bare ?? [])] };
 }
 
-/** Commands for what has been typed so far: names that start with it, then names that contain it. */
+/** Commands for what has been typed so far: an exact name first, then names that start with it, then names that contain it. */
 export function matching(line: string): Slash[] {
   const m = line.match(/^\/([\w?-]*)$/);
   if (!m) return [];
-  const q = m[1].toLowerCase();
-  const starts = SLASH.filter((s) => s.name.startsWith(q) || Object.entries(ALIAS).some(([a, n]) => q && n === s.name && a.startsWith(q)));
+  const q = m[1].toLowerCase(), exact = ALIAS[q] ?? q;
+  const starts = SLASH.filter((s) => s.name.startsWith(q) || Object.entries(ALIAS).some(([a, n]) => q && n === s.name && a.startsWith(q)))
+    .sort((a, b) => +(b.name === exact) - +(a.name === exact));
   return [...starts, ...SLASH.filter((s) => q.length > 1 && !starts.includes(s) && s.name.includes(q))];
 }
 
 export const slashLine = (s: Slash) => `/${s.name}${s.args ? ` ${s.args}` : ""}`;
 
-/** Tab completion for node:readline. */
-export function complete(line: string): [string[], string] {
-  return [matching(line).map((s) => `/${s.name} `), line];
+export interface Option { value: string; desc?: string }
+/** What can follow a command. Asked anew on every key, so it must be quick. */
+export interface Sources { models(): string[]; roles(): string[]; providers(): string[]; settings(): Option[]; tools(): Option[]; skills(): Option[]; approvals(): Option[]; mcp(): string[] }
+
+const list = (...v: string[]): Option[] => v.map((value) => ({ value }));
+/** Options for the next word of `/name before…`. */
+export function options(name: string, before: string[], from: Sources): Option[] {
+  const [sub] = before, n = before.length;
+  switch (name) {
+    case "role": return n ? [] : list(...from.roles());
+    case "model": return n ? [] : list(...from.models());
+    case "use": return n === 0 ? [...list(...from.models()), ...from.roles().map((r) => ({ value: r, desc: "only this role" }))] : n === 1 && from.roles().includes(sub) ? list(...from.models()) : [];
+    case "models": return n ? [] : list(...from.providers());
+    case "providers": return n === 0 ? list("add", "test") : n === 1 ? list(...(sub === "add" ? from.providers() : sub === "test" ? from.models() : [])) : [];
+    case "settings": return n === 0 ? [{ value: "get", desc: "show one setting" }, { value: "set", desc: "change one" }] : n === 1 && /^[gs]et$/.test(sub) ? from.settings() : [];
+    case "approve": case "deny": return n ? [] : from.approvals();
+    case "tools":
+      if (!n) return list("ls", "show", "approve", "reject", "keep", "disable", "rollback", "use-global");
+      if (n === 1) return sub === "use-global" ? list("on", "off") : sub === "ls" ? [] : from.tools();
+      return n === 2 && sub === "keep" ? list("global", "workspace") : [];
+    case "skills": return n === 0 ? list("keep") : sub !== "keep" ? [] : n === 1 ? from.skills() : n === 2 ? list("global", "workspace") : [];
+    case "memory": return n ? [] : list("ls", "add", "forget", "export", "global", "promote");
+    case "jobs": return n ? [] : list("add", "run", "pause", "resume", "rm", "log", "explain");
+    case "tasks": return n ? [] : list("ls", "add", "show", "move");
+    case "agents": return n ? [] : list("init", "check", "update", "accept", "dismiss");
+    case "brain": return n ? [] : list("connect", "search", "move", "new");
+    case "mcp": return n === 0 ? list("list", "add", "import", "test", "login", "logout") : n === 1 && /^(test|login|logout)$/.test(sub) ? list(...from.mcp()) : [];
+    default: return [];
+  }
 }
 
-/** Show matching commands under the prompt while the line starts with "/". Returns a function that stops it. */
-export function slashMenu(rl: any, input: NodeJS.ReadStream, out: NodeJS.WriteStream, dim: (s: string) => string): () => void {
-  if (!input.isTTY || !out.isTTY) return () => {};
-  let shown = false;
-  const draw = (_: string, key?: { name?: string }) => {
-    const line: string = rl.line ?? "", enter = key?.name === "return" || key?.name === "enter";
-    const list = enter || rl.cursor !== line.length ? [] : matching(line);
-    if (!shown && !list.length) return;
-    clearScreenDown(out);
-    shown = list.length > 0;
-    if (!shown) return;
-    const max = Math.max(3, Math.min(10, (out.rows ?? 24) - 4)), width = (out.columns ?? 80) - 1;
-    const rows = list.slice(0, max).map((s) => `  ${slashLine(s).padEnd(34)} ${s.desc}`.slice(0, width));
-    if (list.length > max) rows.push(`  … ${list.length - max} more: keep typing, or /help`.slice(0, width));
+export interface Choice { /** The whole line after choosing it. */ line: string; label: string; desc: string; /** Enter runs it at once: nothing more has to be typed. */ ready: boolean }
+export interface Choices { kind: "command" | "argument"; items: Choice[] }
+
+/** What the list under the prompt offers for a line. */
+export function choices(line: string, from?: Sources): Choices {
+  if (/^\/[\w?-]*$/.test(line)) return { kind: "command", items: matching(line).map((s) => ({ line: `/${s.name}${s.args ? " " : ""}`, label: slashLine(s), desc: s.desc, ready: !s.args?.startsWith("<") })) };
+  const m = line.match(/^\/([\w?-]+)\s+((?:\S+\s+)*)(\S*)$/);
+  if (!m || !from) return { kind: "argument", items: [] };
+  const name = ALIAS[m[1].toLowerCase()] ?? m[1].toLowerCase(), q = m[3].toLowerCase(), head = line.slice(0, line.length - m[3].length);
+  let all: Option[] = [];
+  try { all = options(name, m[2].trim() ? m[2].trim().split(/\s+/) : [], from); } catch {} // a suggestion is never worth an error
+  const fits = [...all.filter((o) => o.value.toLowerCase().startsWith(q)), ...all.filter((o) => q && !o.value.toLowerCase().startsWith(q) && o.value.toLowerCase().includes(q))];
+  if (fits.length === 1 && fits[0].value === m[3]) return { kind: "argument", items: [] }; // typed in full
+  return { kind: "argument", items: fits.map((o) => ({ line: head + o.value, label: o.value, desc: o.desc ?? "", ready: true })) };
+}
+
+/** Tab completion for node:readline, for keys that arrive together (a paste, a slow connection). */
+export function complete(line: string, from?: Sources): [string[], string] {
+  return [choices(line, from).items.map((c) => c.line), line];
+}
+
+/**
+ * Keys for a readline prompt, with a list to choose from under it: ↑ ↓ choose, Tab fills in, Enter runs, Esc closes.
+ * Give `input` to readline, then call `attach` with the interface.
+ */
+export function slashInput(stdin: NodeJS.ReadStream, out: NodeJS.WriteStream, look: { dim(s: string): string; pick(s: string): string }, from?: Sources) {
+  const input: any = new PassThrough();
+  input.isTTY = true;
+  input.setRawMode = (on: boolean) => { stdin.setRawMode(on); return input; };
+  let rl: any, items: Choice[] = [], kind: Choices["kind"] = "command", at = 0, moved = false, shown = false, quiet = false, drawnFor = "";
+
+  const erase = () => { if (shown) { clearScreenDown(out); shown = false; } };
+  const draw = () => {
+    erase();
+    const line: string = rl.line ?? "";
+    if (line !== drawnFor) { at = 0; moved = false; drawnFor = line; }
+    items = [];
+    if (quiet || rl.cursor !== line.length || !line.startsWith("/")) return;
+    ({ items, kind } = choices(line, from));
+    if (!items.length) return;
+    at = Math.min(at, items.length - 1);
+    const max = Math.max(3, Math.min(10, (out.rows ?? 24) - 5)), width = (out.columns ?? 80) - 1;
+    const first = Math.max(0, Math.min(at - Math.floor(max / 2), items.length - max));
+    const wide = Math.min(44, Math.max(...items.map((i) => i.label.length)) + 2);
+    const marked = kind === "command" || moved;
+    const rows = items.slice(first, first + max).map((c, i) => {
+      const on = marked && first + i === at, text = `${on ? "›" : " "} ${c.label.padEnd(wide)} ${c.desc}`.trimEnd().slice(0, width);
+      return on ? look.pick(text) : look.dim(text);
+    });
+    rows.push(look.dim(`  ${items.length > max ? `${at + 1} of ${items.length} · ` : ""}↑↓ choose · Tab fill in · Enter ${kind === "command" ? "run" : moved ? "take" : "send"} · Esc close`.slice(0, width)));
     const col = rl.getCursorPos().cols;
-    out.write(rows.map((r) => `\n${dim(r)}`).join(""));
+    out.write(rows.map((r) => `\n${r}`).join(""));
     moveCursor(out, 0, -rows.length);
     cursorTo(out, col);
+    shown = true;
   };
-  input.on("keypress", draw);
-  return () => { input.off("keypress", draw); };
+  const fill = (line: string) => { rl.write(null, { ctrl: true, name: "e" }); rl.write(null, { ctrl: true, name: "u" }); rl.write(line); };
+
+  const onData = (b: Buffer) => {
+    const key = b.toString("latin1"), up = key === "\x1b[A" || key === "\x1bOA", down = key === "\x1b[B" || key === "\x1bOB";
+    if (shown && items.length) {
+      if (up || down) { at = (at + (up ? items.length - 1 : 1)) % items.length; moved = true; return draw(); }
+      if (key === "\x1b") { quiet = true; return draw(); }
+      if (key === "\t") { quiet = false; fill(items[at].line); return draw(); }
+      if (key === "\r" && (kind === "command" || moved)) {
+        const c = items[at];
+        fill(c.line);
+        if (kind === "argument" || !c.ready) return draw(); // more may follow
+      }
+    }
+    // Lines from the history are looked through, not completed.
+    quiet = up || down || (quiet && key === "\r");
+    if (key.includes("\r") || key.includes("\n") || key === "\x03" || key === "\x04") { erase(); items = []; quiet = false; input.write(b); return; }
+    input.write(b);
+  };
+  const onKey = (_: string, key?: { name?: string }) => { if (key?.name !== "return" && key?.name !== "enter") draw(); };
+  const onEnd = () => input.end();
+  return {
+    input,
+    attach(own: any) { rl = own; input.on("keypress", onKey); stdin.on("data", onData); stdin.on("end", onEnd); stdin.resume(); },
+    /** Hand the keyboard back. */
+    detach() { erase(); input.off("keypress", onKey); stdin.off("data", onData); stdin.off("end", onEnd); stdin.pause(); },
+  };
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createInterface } from "node:readline/promises";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadCtx, reloadCtx, globalDir, writeDefaultConfig, type Ctx, type Role } from "./config";
 import { ROLES, unknownProviders, validateConfig } from "./configapi";
@@ -9,6 +10,7 @@ import { indexCode } from "./indexer";
 import { search, formatHits } from "./search";
 import { runAgent, type RunOpts } from "./agent";
 import { LivePrinter } from "./live";
+import { banner, canAnimate } from "./banner";
 import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
 import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
 import { drain } from "./orchestrator";
@@ -23,7 +25,7 @@ import { sessionTrace, trajectoryStats, analyzeTrajectories } from "./trace";
 import { runSuite } from "./eval";
 import { sandboxAvailable } from "./forge";
 import { WINDOWS, gitBash } from "./platform";
-import { SLASH, complete, matching, parseSlash, slashLine, slashMenu } from "./slash";
+import { SLASH, complete, isExit, matching, parseSlash, slashInput, slashLine, type Option, type Sources } from "./slash";
 
 import pkg from "../package.json";
 const VERSION = pkg.version;
@@ -151,21 +153,30 @@ async function runOwn(args: string[], cwd: string) {
 }
 
 async function chatRepl(ctx: Ctx, role: string) {
-  console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · type / for commands`)}`);
+  const model = ctx.config.models[role as "default"] ?? ctx.config.models.default;
+  if (process.stdin.isTTY && canAnimate(process.stdout)) {
+    process.stdin.setRawMode(true); // keys pressed meanwhile wait for the prompt instead of showing up in the picture
+    try { await banner(process.stdout); } finally { process.stdin.setRawMode(false); }
+    const home = homedir(), where = ctx.root.startsWith(home) ? `~${ctx.root.slice(home.length)}` : ctx.root;
+    console.log(`\n  ${c.b(`Meelin ${VERSION}`)} ${c.d(`· ${model}`)}\n  ${c.d(where)}\n  ${c.d("Type / for commands, Tab to complete, exit to leave")}`);
+  } else console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${model} · type / for commands`)}`);
   const chosen: Partial<Record<Role, string>> = {}; // models picked with /model: this chat only
   // In a terminal the prompt is closed while something else runs, so that nothing else reads the keys then.
   // Piped lines share one reader and wait their turn.
   const tty = !!process.stdin.isTTY, waiting: string[] = [];
   let next: ((line: string | null) => void) | null = null, ended = false, typed: string[] = [];
-  let rl: any = null, stopMenu = () => {};
+  let rl: any = null, release = () => {};
+  const from = chatSources(ctx);
   const open = () => {
     if (rl || ended) return;
-    const own = rl = createInterface({ input: process.stdin, output: process.stdout, completer: complete, history: typed, historySize: 200 } as any);
-    stopMenu = slashMenu(own, process.stdin, process.stdout, c.d);
+    const keys = tty && process.stdout.isTTY ? slashInput(process.stdin, process.stdout, { dim: c.d, pick: c.cy }, from) : null;
+    const own = rl = createInterface({ input: keys?.input ?? process.stdin, output: process.stdout, terminal: keys ? true : undefined, completer: (l: string) => complete(l, from), history: typed, historySize: 200 } as any);
+    keys?.attach(own);
+    release = () => keys?.detach();
     own.on("line", (l: string) => { if (next) { const n = next; next = null; n(l); } else if (!tty) waiting.push(l); });
     own.on("close", () => { if (rl !== own) return; ended = true; next?.(null); });
   };
-  const shut = () => { if (!tty || !rl) return; const own = rl; typed = own.history ?? typed; stopMenu(); rl = null; own.close(); };
+  const shut = () => { if (!tty || !rl) return; const own = rl; typed = own.history ?? typed; release(); rl = null; own.close(); };
   const read = () => {
     console.log();
     open();
@@ -179,6 +190,7 @@ async function chatRepl(ctx: Ctx, role: string) {
     if (line === null) break; // Ctrl-D, or the end of piped input
     const q = line.trim();
     if (!q) continue;
+    if (isExit(q)) break;
     const slash = parseSlash(q);
     if (slash?.name === "exit") break;
     if (slash?.run) {
@@ -210,8 +222,32 @@ async function chatRepl(ctx: Ctx, role: string) {
     if (r.status === "error" && history.at(-1)?.role !== "assistant") history.push({ role: "assistant", content: `(stopped: ${r.error})` });
     reflectPending(ctx).catch(() => {});
   }
-  stopMenu();
-  rl?.close();
+  release();
+  const own = rl; rl = null; own?.close();
+  // Learning may still run in the background. It is not lost: sessions without it are picked up next time.
+  if (tty) process.exit(0);
+}
+
+/** What the chat suggests after a command. Lists that need a server are fetched once, in the background. */
+function chatSources(ctx: Ctx): Sources {
+  const own = () => [...new Set(ROLES.filter((r) => r !== "embedder").map((r) => ctx.config.models[r]).filter(Boolean) as string[])];
+  const offered: string[] = [];
+  for (const p of new Set(own().map((m) => m.split("/")[0]))) listModels(ctx, p).then((l) => offered.push(...l.map((m) => `${p}/${m}`)), () => {});
+  const flat = (o: any, at = ""): Option[] => Object.entries(o ?? {}).flatMap(([k, v]) => {
+    const key = at + k;
+    if (/^(providers|connectors|mcp|trust|notifications)$/.test(key)) return []; // may hold addresses and secrets
+    return v && typeof v === "object" && !Array.isArray(v) ? flat(v, `${key}.`) : [{ value: key, desc: String(Array.isArray(v) ? `${v.length} entries` : v).slice(0, 40) }];
+  });
+  return {
+    models: () => [...new Set([...own(), ...offered])],
+    roles: () => CHAT_ROLES,
+    providers: () => [...new Set([...Object.keys(ctx.config.providers ?? {}), ...Object.keys(PRESETS)])],
+    settings: () => flat(ctx.config),
+    tools: () => listForged(ctx).map((t: any) => ({ value: t.name, desc: t.status })),
+    skills: () => listSkills(ctx).map((t: any) => ({ value: t.name, desc: t.description })),
+    approvals: () => listApprovals(ctx, "pending").map((a) => ({ value: String(a.id), desc: `${a.tool} ${a.args}`.slice(0, 60) })),
+    mcp: () => Object.keys((ctx.config as any).mcp?.servers ?? (ctx.config as any).mcpServers ?? {}),
+  };
 }
 
 /* ------------------------------------------------------------------ setup wizard */
