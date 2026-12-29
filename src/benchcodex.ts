@@ -39,9 +39,17 @@ export function meter(target: string) {
       .catch((e) => Response.json({ error: { message: String(e?.message ?? e) } }, { status: 502 }));
     const out = new Headers(r.headers); out.delete("content-length"); out.delete("content-encoding");
     if (!asks || !r.body) return new Response(r.body, { status: r.status, headers: out });
-    const [a, b] = r.body.tee();
-    const read: Promise<void> = new Response(b).text().then((t) => { Object.assign(call, readUsage(t)); }, () => {}).finally(() => open.delete(read));
+    // Not tee(): Bun 1.3 crashes when the harness hangs up while one half is still being read.
+    const from = r.body.getReader(), decode = new TextDecoder(); let text = "", counted = () => {};
+    const read = new Promise<void>((ok) => { counted = () => { Object.assign(call, readUsage(text)); open.delete(read); ok(); }; });
     open.add(read);
+    const a = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        try { const { done, value } = await from.read(); if (done) { counted(); c.close(); } else { text += decode.decode(value, { stream: true }); c.enqueue(value); } }
+        catch (e) { counted(); try { c.error(e); } catch { /* already closed */ } }
+      },
+      cancel(why) { counted(); return from.cancel(why).catch(() => {}); },
+    });
     return new Response(a, { status: r.status, headers: out });
   } });
   return { url: `http://127.0.0.1:${srv.port}`, calls, /** Waits for the last answers to be counted. */ settle: async () => { await Promise.race([Promise.all(open), Bun.sleep(3000)]); }, stop: () => srv.stop(true) };

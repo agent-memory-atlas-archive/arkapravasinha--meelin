@@ -3,7 +3,8 @@
  * reject doing nothing and the likely shortcut. No model runs here. (The coding tasks are proven in benchhard.test.ts.)
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import "./helpers";
 import { FULL_SUITE, SECRET, parseIssues } from "../src/benchfull";
@@ -168,6 +169,20 @@ test("the meter counts all three chat formats alike and changes nothing on the w
   await m.settle(); expect(m.calls).toEqual([same]);
   m.stop(); server.stop(true);
 });
+
+test("the meter survives harnesses that hang up and servers that break off", async () => {
+  // In a process of its own: the bug this guards against ends the whole process.
+  const file = join(mkdtempSync(join(tmpdir(), "meelin-meter-")), "a.ts");
+  writeFileSync(file, `import { meter } from ${JSON.stringify(join(import.meta.dir, "../src/benchcodex.ts"))};
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => new Response(new ReadableStream({ async start(c) { try { for (let i = 0; i < 20; i++) { c.enqueue("data: {}\\n\\n"); await Bun.sleep(5); if (i === 8 && r.url.endsWith("?cut")) return c.error(new Error("x")); } c.enqueue('data: {"usage":{"prompt_tokens":5,"completion_tokens":1}}\\n\\n'); c.close(); } catch {} } })) });
+    const m = meter("http://127.0.0.1:" + srv.port);
+    await Promise.all(Array.from({ length: 90 }, async (_, i) => { const a = new AbortController(); if (i % 3) setTimeout(() => a.abort(), 5 + i); try { await (await fetch(m.url + "/v1/responses" + (i % 5 === 1 ? "?cut" : ""), { method: "POST", body: "{}", signal: a.signal })).text(); } catch {} }));
+    await m.settle(); await Bun.sleep(200); console.log("known", m.calls.filter((c) => c.known).length); process.exit(0);`);
+  const p = Bun.spawn([process.execPath, file], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  expect([code, err.includes("TypeError")]).toEqual([0, false]);
+  expect(Number(out.match(/known (\d+)/)![1])).toBeGreaterThanOrEqual(24); // the 24 calls nobody broke off
+}, 30000);
 
 test("Codex: its events are read, and a run without an end is an error", () => {
   const l = (...e: object[]) => e.map((x) => JSON.stringify(x)).join("\n");
