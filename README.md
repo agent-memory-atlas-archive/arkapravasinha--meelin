@@ -9,7 +9,7 @@ npm install -g meelin
 meelin setup
 ```
 
-[What is different](#what-is-different) · [Benchmark](#benchmark) · [Install](#install) · [It improves itself](#it-improves-itself) · [Your tools stay yours](#your-tools-stay-yours) · [Features](#features) · [Safety](#safety)
+[What is different](#what-is-different) · [Benchmark](#benchmark) · [Install](#install) · [It improves itself](#it-improves-itself) · [Your tools stay yours](#your-tools-stay-yours) · [Features](#features) · [Safety](#safety) · [Contributing](#contributing)
 
 ## What is different
 
@@ -122,7 +122,7 @@ The Forge page in the dashboard has the same controls.
 ## Features
 
 ```
-meelin                                 # chat in this project; type / for commands such as /doctor and /settings
+meelin                                 # chat in this project; type / for commands, exit to leave
 meelin run "fix the flaky test"        # one task
 meelin serve                           # the dashboard; --global shows all your projects
 meelin task add "…" --todo             # a card on the board, for agents to pick up
@@ -132,7 +132,7 @@ meelin work                            # let agents work through the board
 | | |
 |---|---|
 | **Dashboard** | Overview, task board, chat, approvals, brain graph, search, learning, forge, traces, jobs and settings. Light and dark, computer and phone |
-| **Terminal chat** | Answers appear as they are written, with a line below that says what Meelin is doing. Type `/` for commands and choose with ↑ ↓ and Tab, which also completes models, settings and tool names. Ctrl-C stops a reply, `exit` leaves |
+| **Terminal chat** | Answers appear as they are written, with a line below that says what Meelin is doing. Commands complete as you type |
 | **Parallel agents** | An agent splits its work between helpers, or cards run side by side, each in its own git worktree with a reviewer |
 | **Code graph** | Callers, callees, impact and unused code for TS/JS, Python, Go, Rust, Java, C/C++ and Ruby |
 | **Brains** | One per project, one global, and connections between projects when you want them |
@@ -146,6 +146,25 @@ meelin work                            # let agents work through the board
 | **Open protocols** | [AG-UI](https://docs.ag-ui.com) event stream, traces as OpenTelemetry |
 
 The details:
+
+<details>
+<summary><b>Terminal chat</b></summary>
+
+```
+› /se
+› /settings [get|set <key> <value>]   Show or change settings
+  /setup                              Connect a model, step by step
+  /search <words>                     Search code and knowledge
+  ↑↓ choose · Tab fill in · Enter run · Esc close
+```
+
+- **Commands:** type `/`. `/doctor`, `/settings`, `/model`, `/tools`, `/tasks`, `/approvals` and more run without leaving the chat; `/help` lists all of them. After a command, the list suggests what fits: your models, roles, setting names, tools or waiting approvals.
+- **While it works:** the answer appears as the model writes it. The line below says what is happening, such as "Reading auth.ts" or "Running the tests", and for how long.
+- **An answer has to pass the checks.** If your tests fail after an answer appeared, the chat says that it does not count yet, and the agent keeps working.
+- **Stop and leave:** Ctrl-C stops the reply and the commands it started, and the chat stays open. `exit`, `/exit` or Ctrl-D leaves.
+- **No animation:** set `MEELIN_NO_ANIMATION=1`.
+
+</details>
 
 <details>
 <summary><b>Code graph</b></summary>
@@ -251,7 +270,9 @@ Prompt caching: on Anthropic, tools, the system prompt and the growing conversat
 These are guards, not a prison: the agent's shell runs as you. Use trusted repositories, and look at the shell rules and test scripts before you let it work alone.
 
 ## Run the benchmark yourself
+
 `meelin bench` runs the same tasks through different harnesses on the same model.
+
 - `--suite builtin|coding|hard`: `coding` is six small tasks; `hard` is six tasks in a generated 205-file repo.
 - `--suite full` runs 30 tasks: six each for coding, code review, memory, safe behavior and safety guards, with token use throughout. See `docs/BENCHMARK.md`.
 - `--harness meelin,claude-code` compares harnesses. `meelin-no-<tool>` runs Meelin without one tool, to measure what that tool is worth.
@@ -259,7 +280,18 @@ These are guards, not a prison: the agent's shell runs as you. Use trusted repos
 
 Results so far, including the failures, are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BENCHMARK.md](docs/BENCHMARK.md), [docs/RELEASING.md](docs/RELEASING.md) and [docs/RUBRIC.md](docs/RUBRIC.md).
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the tests and the rules for the code. In short:
+
+```
+git clone https://github.com/arkapravasinha/meelin.git
+cd meelin
+bun install
+bun test
+```
+
+More to read: [how it is built](docs/ARCHITECTURE.md) · [benchmark](docs/BENCHMARK.md) · [scoring rubric](docs/RUBRIC.md) · [releases](docs/RELEASING.md) · [changelog](CHANGELOG.md)
 
 ## License
 
