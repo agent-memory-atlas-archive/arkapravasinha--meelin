@@ -6,6 +6,8 @@
 
 *A real recording with a local model; waiting time is shortened. Without the memory, the same model wrote `throw new TypeError(…)`.*
 
+More demos, 20 seconds each: [it builds its own tool](#it-improves-itself) · [agents work through a board](#features) · [risky steps wait for you](#safety)
+
 ```
 npm install -g meelin
 meelin setup
@@ -83,6 +85,8 @@ irm https://raw.githubusercontent.com/arkapravasinha/meelin/main/install.ps1 | i
 
 ## It improves itself
 
+![Demo. Session 1: Meelin builds and tests a tool that lists API routes. Session 2, a new chat: asked for the routes, it calls that tool and answers in one step](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-tool.gif)
+
 ```
 work → reflect → remember → repeat? build a tool → measure → keep, fix or switch off
 ```
@@ -122,6 +126,8 @@ meelin skills keep <skill> global      # the same for skills
 The Forge page in the dashboard has the same controls.
 
 ## Features
+
+![Demo. Two cards are added to the board, two agents plan, code, test and review them side by side, and the user looks at the changes and merges one](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-board.gif)
 
 ![The Meelin dashboard: what needs you, open work and recent agent sessions (example project)](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/overview.jpg)
 
@@ -263,6 +269,10 @@ Prompt caching: on Anthropic, tools, the system prompt and the growing conversat
 </details>
 
 ## Safety
+
+![Demo. Asked to force-push, Meelin warns that this would erase a teammate's commit, waits for approval, and pushes nothing when the user says no](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-safe.gif)
+
+*All demos are real recordings with a local model; waiting time is shortened.*
 
 - **You decide.** Allow, ask and deny rules. Risky actions wait for you in the dashboard, the terminal or on your phone, and every decision is logged.
 - **Tools an agent writes** go through a static check, an OS sandbox (macOS and Linux), their own tests, and your approval if they do more than read. A tool that keeps failing is switched off. Without a sandbox, as on Windows itself, self-made tools do not run at all; use WSL there if you want them.
