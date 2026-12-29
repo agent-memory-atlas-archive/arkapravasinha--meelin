@@ -205,6 +205,7 @@ async function agui(ctx: Ctx, req: Request) {
       extraSystem: ctxText ? `## Context from the client\n${ctxText}` : undefined,
       onEvent: (e) => { try { controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`)); } catch {} },
       signal: abort.signal,
+      stream: input.forwardedProps?.stream === true, // drafts are our own event, so only clients that know them get them
     });
   })()
     // Failures before the run starts (e.g. an unknown provider) must still end the stream, or the client waits forever.

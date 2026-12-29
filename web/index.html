@@ -166,6 +166,9 @@ iframe.html{width:100%;height:280px;border:0;border-radius:var(--radius-sm);back
 .chat{display:grid;grid-template-rows:minmax(0,1fr) auto;height:calc(100vh - 76px - 56px);height:calc(100dvh - 76px - 56px);max-width:860px;margin:0 auto}
 .msgs{overflow:auto;padding:4px 4px 20px}.m{display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;margin:22px 0}.m .who{font-weight:600;margin-bottom:3px}.m .txt{line-height:1.65}
 .m .txt p{margin:0 0 8px}.toolrow{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius-sm);margin:6px 0;color:var(--text-2);font-size:13px;cursor:pointer;background:var(--surface)}.toolrow:hover{border-color:var(--border-strong)}
+.working{display:flex;align-items:center;gap:10px;min-height:28px;margin-top:6px;font-size:13px;color:var(--text-2)}.working .ring{width:14px;height:14px;flex:none;border-radius:50%;border:2px solid var(--border-strong);border-top-color:var(--accent);animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+.working .say{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;animation:sayin .25s ease-out}@keyframes sayin{from{opacity:0;transform:translateY(4px)}}.working .t{flex:none;font-variant-numeric:tabular-nums}
+.caret{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.17em;border-radius:1px;background:var(--accent);animation:blink 1s steps(2,jump-none) infinite}@keyframes blink{from{opacity:1}to{opacity:0}}
 .toolrow .nm{font-family:var(--mono);color:var(--text)}.toolout{margin:-2px 0 8px}.subs{margin:-2px 0 8px;padding:2px 0 2px 14px;border-left:2px solid var(--border)}.subs>div{display:flex;align-items:center;gap:8px;min-height:28px;font-size:13px;color:var(--text-2)}
 .approve{border:1px solid color-mix(in srgb,var(--warn) 45%,var(--border));background:color-mix(in srgb,var(--warn) 7%,var(--surface));border-radius:var(--radius);padding:14px 16px;margin:10px 0}
 .hello{padding:11vh 0 0}.hello h2{margin:0 0 6px;font-size:24px;font-weight:650;letter-spacing:-.02em}.hello p{margin:0 0 24px;color:var(--text-2);font-size:15px}.hello .asks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -500,24 +503,56 @@ function loadChat(){
     $("#ci").onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))sendChat()};$("#cs").onclick=sendChat;chatEmpty()}
   setTimeout(()=>$("#ci").focus(),30)}
 function chatEmpty(){if(history.length)return;$("#msgs").innerHTML=`<div class="hello"><h2>What do you want to know or change?</h2><p>Meelin looks through your code, connected sources and its own memory before it answers. Risky actions wait for your approval.</p><div class="asks">${[["Understand","Where is authentication handled?"],["Recall","What did we decide about the database?"],["Track","Add a panel showing token usage per day"]].map(([k,t])=>`<button class="ask" onclick="$('#ci').value=this.lastChild.textContent;sendChat()"><span>${k}</span>${t}</button>`).join("")}</div></div>`}
+const THINKING=["Thinking","Reading the clues","Connecting the dots","Weighing the options","Looking at it from another side","Working out the next step","Still on it"];
+/** What a tool call means in plain words (the terminal chat says the same, see src/live.ts). */
+function doing(tool,args){let a={};try{a=JSON.parse(args)||{}}catch{}
+  const cut=(s,n=48)=>{s=String(s??"").replace(/\s+/g," ").trim();return s.length>n?s.slice(0,n-1)+"…":s},file=a.path?cut(String(a.path).split(/[\\/]/).pop()):"a file";
+  switch(tool){
+    case"read_file":case"view_image":return`Reading ${file}`;case"write_file":return`Writing ${file}`;case"edit_file":case"multi_edit":return`Editing ${file}`;case"apply_patch":return"Changing files";
+    case"search":case"grep":return`Searching for "${cut(a.query??a.pattern,32)}"`;case"glob":case"list_files":return"Looking through the files";case"symbols":case"code_graph":return"Mapping the code";
+    case"bash":return`Running ${cut(a.command)}`;case"run_tests":return"Running the tests";case"git":case"git_diff":return"Checking the changes";case"recall":return"Checking what it remembers";case"remember":return"Making a note for next time";
+    case"todo_write":return"Planning the steps";case"delegate":return a.tasks?.length>1?`${a.tasks.length} helpers at work`:"A helper at work";case"web_fetch":return"Reading a web page";
+    case"forge_tool":return`Building the tool ${cut(a.name,32)}`;case"forge_skill":return"Writing down how it did that";
+    default:return`Using ${cut(tool.replace(/^mcp__/,"").replaceAll("__",": ").replaceAll("_"," "),40)}`}}
+/** Text that is still being written: a code block without its end is shown as code already. */
+const mdDraft=s=>md((s.match(/```/g)||[]).length%2?s+(s.endsWith("\n")?"```":"\n```"):s);
+const took=ms=>{const s=Math.round(ms/1000);return s<60?`${s} s`:`${Math.floor(s/60)} min ${s%60} s`};
 async function sendChat(){
   if(chatBusy)return;const text=$("#ci").value.trim();if(!text)return;$("#ci").value="";if(!history.length)$("#msgs").innerHTML="";chatBusy=true;
   const add=(who,role)=>{const d=document.createElement("div");d.className="m";d.innerHTML=`${avatar(role)}<div><div class="who">${who}</div><div class="txt"></div></div>`;$("#msgs").append(d);return d.querySelector(".txt")};
   add("You","human").textContent=text;history.push({id:crypto.randomUUID(),role:"user",content:text});
-  const box=add("Meelin",$("#role .on")?.dataset.r||"default");let txt="",tools={},order=[];box.innerHTML=`<div class="skel" style="width:40%"></div>`;
-  const render=()=>{box.innerHTML=order.map(id=>{const t=tools[id];return`<div class="toolrow" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">${t.result==null?'<span class="pulse" style="background:var(--accent)"></span>':ic(t.err?"x":"check",`width:13px;height:13px;color:${t.err?"var(--bad)":"var(--ok)"}`)}<span class="nm">${esc(t.name)}</span><span class="faint mono xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.args.slice(0,90))}</span></div><div class="toolout" hidden><pre>${esc(t.args)}${t.result!=null?"\n\n"+esc(t.result):""}</pre></div>${t.subs?`<div class="subs">${Object.values(t.subs).map(s=>`<div>${s.state==="running"?'<span class="pulse" style="background:var(--accent)"></span>':ic(s.state==="done"?"check":"x",`width:12px;height:12px;color:var(--${s.state==="done"?"ok":"bad"})`)}<span>${esc(s.title)}</span><span class="faint mono xs">${s.state==="running"?esc(s.detail||"starting"):s.state}</span></div>`).join("")}</div>`:""}${Object.values(t.apprs||{}).filter(a=>!a.done).map(a=>`<div class="approve"><div class="row"><b>Approval needed</b><span class="faint small">${esc(a.reason)}</span></div><pre style="margin:8px 0">${esc(JSON.stringify(a.args,null,2))}</pre><div class="row"><button class="btn primary sm" onclick="decide(${a.approvalId},true)">Approve</button><button class="btn sm" onclick="decide(${a.approvalId},false)">Deny</button></div></div>`).join("")}`}).join("")+(txt?`<div>${md(txt)}</div>`:order.length?"":`<div class="skel" style="width:40%"></div>`);$("#msgs").scrollTop=1e9};
-  try{const res=await fetch(wsq("/agui"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({threadId,runId:crypto.randomUUID(),messages:history,tools:[],context:[],state:{},forwardedProps:{role:$("#role .on")?.dataset.r||"default"}})});
+  const box=add("Meelin",$("#role .on")?.dataset.r||"default");let txt="",draft="",tools={},order=[];
+  box.innerHTML=`<div></div><div></div><div class="working"><span class="ring"></span><span class="say" role="status"></span><span class="faint xs t" aria-hidden="true"></span></div>`;
+  const [rows,said,work]=box.children,began=Date.now();let status="",since=began,shown="",queued=false;
+  // Follow the text only while the reader is at the end of it.
+  const follow=f=>{const m=$("#msgs"),end=m.scrollHeight-m.scrollTop-m.clientHeight<90;f();if(end)m.scrollTop=1e9};
+  const tick=()=>{const now=Date.now(),s=status||THINKING[Math.floor((now-since)/7000)%THINKING.length],el=work.querySelector(".say");
+    if(s!==shown){shown=s;el.textContent=s;el.style.animation="none";el.offsetWidth;el.style.animation=""}
+    work.querySelector(".t").textContent=[took(now-began),order.length?`${order.length} step${order.length>1?"s":""}`:""].filter(Boolean).join(" · ")};
+  const say=s=>{if(s!==status){status=s;since=Date.now()}tick()};
+  const write=()=>{queued=false;follow(()=>{said.innerHTML=(txt?`<div>${md(txt)}</div>`:"")+(draft.trim()?`<div${txt?' style="margin-top:8px"':""}>${mdDraft(draft)}<span class="caret"></span></div>`:"")})};
+  const writeSoon=()=>{if(!queued){queued=true;setTimeout(write,50)}};
+  tick();const timer=setInterval(tick,1000);$("#msgs").scrollTop=1e9;
+  const render=()=>follow(()=>{const open=new Set([...rows.querySelectorAll(".toolout")].filter(x=>!x.hidden).map(x=>x.dataset.id));rows.innerHTML=order.map(id=>{const t=tools[id];return`<div class="toolrow" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">${t.result==null?'<span class="pulse" style="background:var(--accent)"></span>':ic(t.err?"x":"check",`width:13px;height:13px;color:${t.err?"var(--bad)":"var(--ok)"}`)}<span class="nm">${esc(t.name)}</span><span class="faint mono xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.args.slice(0,90))}</span></div><div class="toolout" data-id="${esc(id)}" ${open.has(id)?"":"hidden"}><pre>${esc(t.args)}${t.result!=null?"\n\n"+esc(t.result):""}</pre></div>${t.subs?`<div class="subs">${Object.values(t.subs).map(s=>`<div>${s.state==="running"?'<span class="pulse" style="background:var(--accent)"></span>':ic(s.state==="done"?"check":"x",`width:12px;height:12px;color:var(--${s.state==="done"?"ok":"bad"})`)}<span>${esc(s.title)}</span><span class="faint mono xs">${s.state==="running"?esc(s.detail||"starting"):s.state}</span></div>`).join("")}</div>`:""}${Object.values(t.apprs||{}).filter(a=>!a.done).map(a=>`<div class="approve"><div class="row"><b>Approval needed</b><span class="faint small">${esc(a.reason)}</span></div><pre style="margin:8px 0">${esc(JSON.stringify(a.args,null,2))}</pre><div class="row"><button class="btn primary sm" onclick="decide(${a.approvalId},true)">Approve</button><button class="btn sm" onclick="decide(${a.approvalId},false)">Deny</button></div></div>`).join("")}`}).join("")});
+  try{const res=await fetch(wsq("/agui"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({threadId,runId:crypto.randomUUID(),messages:history,tools:[],context:[],state:{},forwardedProps:{role:$("#role .on")?.dataset.r||"default",stream:true}})});
     const reader=res.body.getReader(),dec=new TextDecoder();let buf="";
     while(true){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf("\n\n"))>=0){const line=buf.slice(0,i).split("\n").find(l=>l.startsWith("data: "));buf=buf.slice(i+2);if(!line)continue;const e=JSON.parse(line.slice(6));
-      if(e.type==="TEXT_MESSAGE_CONTENT")txt+=(txt?"\n\n":"")+e.delta;
+      if(e.type==="CUSTOM"&&e.name==="draft"){const d=e.value;if(d.kind==="text"){draft+=d.text;if(draft.trim())say("Writing");writeSoon()}else if(d.kind==="restart"){draft="";say("The connection dropped. Starting this reply again");write()}else say("");continue}
+      if(e.type==="STEP_STARTED"){draft="";if(!/^The checks|^The project/.test(status))say("");write();continue}
+      if(e.type==="TEXT_MESSAGE_CONTENT"){draft="";txt+=(txt?"\n\n":"")+e.delta;write()}
       else if(e.type==="TOOL_CALL_START"){tools[e.toolCallId]={name:e.toolCallName,args:""};order.push(e.toolCallId)}
-      else if(e.type==="TOOL_CALL_ARGS")tools[e.toolCallId].args+=e.delta;
-      else if(e.type==="TOOL_CALL_RESULT"&&tools[e.toolCallId]){tools[e.toolCallId].result=e.content;tools[e.toolCallId].err=/^(Error|Denied|The human declined)/.test(e.content)}
-      else if(e.type==="CUSTOM"&&e.name==="approval_requested"){const t=tools[order.at(-1)];if(t)(t.apprs??={})[e.value.approvalId]={...e.value}}
+      else if(e.type==="TOOL_CALL_ARGS"){tools[e.toolCallId].args+=e.delta;say(doing(tools[e.toolCallId].name,tools[e.toolCallId].args))}
+      else if(e.type==="TOOL_CALL_RESULT"&&tools[e.toolCallId]){tools[e.toolCallId].result=e.content;tools[e.toolCallId].err=/^(Error|Denied|The human declined)/.test(e.content);say("")}
+      else if(e.type==="CUSTOM"&&e.name==="verifying")say(`Checking the work: ${e.value.cmd}`);
+      else if(e.type==="CUSTOM"&&e.name==="verification")say(e.value.ok?"":`The checks fail (${e.value.cmd}). Working on it`);
+      else if(e.type==="CUSTOM"&&e.name==="agents_md_stale")say("The project instructions need an update. Working on it");
+      else if(e.type==="CUSTOM"&&e.name==="approval_requested"){const t=tools[order.at(-1)];if(t)(t.apprs??={})[e.value.approvalId]={...e.value};say("Waiting for your approval")}
       else if(e.type==="CUSTOM"&&e.name==="subagent"){const t=tools[order.at(-1)];if(t)(t.subs??={})[`${e.value.n}:${e.value.title}`]=e.value}
-      else if(e.type==="CUSTOM"&&e.name==="approval_resolved")Object.values(tools).forEach(t=>{const a=t.apprs?.[e.value.approvalId];if(a)a.done=true});
-      else if(e.type==="RUN_ERROR")txt+=`\n\n**Error:** ${e.message}`;render()}}}
-  catch(e){txt+=`\n\n**Error:** ${e.message}`;render()}
+      else if(e.type==="CUSTOM"&&e.name==="approval_resolved")Object.values(tools).forEach(t=>{const a=t.apprs?.[e.value.approvalId];if(a){a.done=true;say("")}});
+      else if(e.type==="RUN_ERROR"){txt+=`\n\n**Error:** ${e.message}`;write()}
+      if(/^TOOL_CALL|^CUSTOM$/.test(e.type))render()}}}
+  catch(e){txt+=`\n\n**Error:** ${e.message}`}
+  clearInterval(timer);draft="";write();follow(()=>{work.innerHTML=`<span class="faint xs">${took(Date.now()-began)}${order.length?` · ${order.length} step${order.length>1?"s":""}`:""}</span>`});
   history.push({id:crypto.randomUUID(),role:"assistant",content:txt});chatBusy=false}
 async function decide(id,approve){let note="";if(!approve){note=await promptModal("Deny action","Tell the agent why (optional) — it will choose another approach.")??"";}await api(`/api/approvals/${id}`,{method:"POST",body:{approve,note}});toast(approve?"Approved":"Denied",`Request #${id}`,approve?"ok":"warn")}
 

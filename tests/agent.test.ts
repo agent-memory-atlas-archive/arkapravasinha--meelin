@@ -16,6 +16,7 @@ import { indexCode } from "../src/indexer";
 import { studyTick } from "../src/study";
 import { startServer } from "../src/server";
 import { openDb } from "../src/db";
+import { setChatOverride } from "../src/providers";
 
 afterEach(resetModel);
 
@@ -240,6 +241,25 @@ describe("server, AG-UI endpoint, MCP", () => {
     // cross-origin writes refused
     expect((await fetch(`${base}api/tasks`, { method: "POST", headers: { authorization: `Bearer ${token}`, origin: "http://evil.example", "content-type": "application/json" }, body: "{}" })).status).toBe(403);
     s.stop();
+  });
+
+  test("AG-UI sends text while it is written only to clients that ask for it", async () => {
+    const ctx = makeCtx();
+    setChatOverride(async (_m, _msgs, _tools, opts) => {
+      for (const text of ["hel", "lo"]) opts?.onDelta?.({ kind: "text", text });
+      return { text: "hello", toolCalls: [], usage: { in: 1, out: 1 }, stop: "end" };
+    });
+    const s = startServer(ctx, { port: 48_000 + Math.floor(Math.random() * 1000), workers: false, background: false });
+    const [base, token] = s.url.split("?token=");
+    const run = async (forwardedProps: object) => {
+      const res = await fetch(`${base}agui`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ threadId: "t", runId: "r", messages: [{ id: "1", role: "user", content: "hi" }], tools: [], context: [], state: {}, forwardedProps }) });
+      const evs = (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+      return { drafts: evs.filter((e) => e.name === "draft").map((e) => e.value.text), text: evs.filter((e) => e.type === "TEXT_MESSAGE_CONTENT").map((e) => e.delta).join("") };
+    };
+    try {
+      expect(await run({ stream: true })).toEqual({ drafts: ["hel", "lo"], text: "hello" });
+      expect(await run({})).toEqual({ drafts: [], text: "hello" });
+    } finally { setChatOverride(null); s.stop(); }
   });
 
   test("MCP stdio: initialize, list, call", async () => {

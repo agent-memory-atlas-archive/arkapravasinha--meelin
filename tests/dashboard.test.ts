@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { doing } from "../src/live";
 import { PANEL_KIT_CSS } from "../src/ui";
 
 const html = readFileSync(join(import.meta.dir, "../web/index.html"), "utf8");
@@ -31,6 +32,13 @@ describe("dashboard page", () => {
     soon(b); soon(c); soon(b);
     await Bun.sleep(300);
     expect([board, counts]).toEqual([1, 1]);
+  });
+  test("the chat says what it is doing in the same words as the terminal", () => {
+    const part = script.slice(script.indexOf("function doing("), script.indexOf("/** Text that is still being written"));
+    const say = new Function(`${part}; return doing`)();
+    const calls: [string, any][] = [["read_file", { path: "src/app.ts" }], ["edit_file", {}], ["grep", { pattern: "a  b" }], ["bash", { command: "x".repeat(90) }], ["delegate", { tasks: [1, 2] }], ["forge_tool", { name: "count" }], ["run_tests", {}], ["mcp__jira__get_issue", {}]];
+    for (const [tool, args] of calls) expect(say(tool, JSON.stringify(args))).toBe(doing(tool, args));
+    expect(say("read_file", "{broken")).toBe("Reading a file");
   });
   test("ids in the page shell are unique, so one element never hides another", () => {
     const shell = html.slice(html.indexOf("<body>"), html.lastIndexOf("<script>\n")), ids = [...shell.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
