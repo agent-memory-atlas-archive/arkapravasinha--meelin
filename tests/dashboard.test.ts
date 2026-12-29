@@ -23,6 +23,15 @@ describe("dashboard page", () => {
     expect(called.length).toBeGreaterThan(40);
     expect([...new Set(called)].filter((f) => !defined.has(f) && !["confirm"].includes(f))).toEqual([]);
   });
+  test("two live refreshes at once both happen, and one job asked for twice runs once", async () => {
+    const line = script.split("\n").find((l) => /\bsoon=/.test(l))!;
+    const soon = new Function(`${line.slice(0, line.indexOf("const live"))}; return soon`)();
+    let board = 0, counts = 0;
+    const b = () => board++, c = () => counts++;
+    soon(b); soon(c); soon(b);
+    await Bun.sleep(300);
+    expect([board, counts]).toEqual([1, 1]);
+  });
   test("ids in the page shell are unique, so one element never hides another", () => {
     const shell = html.slice(html.indexOf("<body>"), html.lastIndexOf("<script>\n")), ids = [...shell.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
     expect(ids.filter((x, i) => ids.indexOf(x) !== i)).toEqual([]);

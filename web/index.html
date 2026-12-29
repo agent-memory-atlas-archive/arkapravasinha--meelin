@@ -320,13 +320,17 @@ const es=new EventSource(wsq("/events"));
 es.onopen=()=>{$("#liveDot").style.color="var(--ok)";$("#liveTxt").textContent="Live"};
 es.onerror=()=>{$("#liveDot").style.color="var(--warn)";$("#liveTxt").textContent="Reconnecting…"};
 const on=(t,f)=>es.addEventListener(t,e=>{try{f(JSON.parse(e.data))}catch{}});
-let rT;const soon=f=>{clearTimeout(rT);rT=setTimeout(f,200)};const live={};
-["created","updated","todo","in_progress","review","done","failed","backlog","deleted","comment"].forEach(t=>on("task."+t,d=>{if(view==="board"||view==="home")soon(LOAD[view]);if(openTaskId&&(d.id===openTaskId||d.taskId===openTaskId))soon(()=>openTask(openTaskId,curTab));soon(refreshCounts)}));
+/* One timer per job: a refresh of the counters must not cancel a refresh of the board. */
+const timers=new Map(),soon=(f,k=f)=>{clearTimeout(timers.get(k));timers.set(k,setTimeout(f,200))};const live={};
+const refreshBoard=async()=>{const ts=await api("/api/tasks");if(view==="board")renderBoard(ts)}; // leaves the filter box alone
+const typing=()=>[...$("#drawer").querySelectorAll("input,textarea,select")].some(e=>e===document.activeElement||(e.tagName==="TEXTAREA"&&e.value!==e.defaultValue));
+const refreshTask=()=>{if(openTaskId&&!typing())openTask(openTaskId,curTab)};
+["created","updated","todo","in_progress","review","done","failed","backlog","deleted","comment"].forEach(t=>on("task."+t,d=>{if(view==="board")soon(refreshBoard);if(view==="home")soon(loadHome);if(openTaskId&&(d.id===openTaskId||d.taskId===openTaskId))soon(refreshTask);soon(refreshCounts)}));
 on("task.review",d=>{toast(`Ready for review · MY-${d.id}`,d.title,"info",()=>{go("board");openTask(d.id)});notifyOS("Review needed",d.title)});
 on("task.failed",d=>{toast(`Task failed · MY-${d.id}`,d.title,"bad");notifyOS("Task failed",d.title)});
 on("approval.requested",d=>{toast(`Approval needed · ${d.tool}`,d.reason,"warn",()=>go("approvals"));notifyOS("Approval needed",`${d.tool}: ${d.reason}`);refreshCounts();if(view==="approvals")loadApprovals()});
 on("approval.resolved",()=>{refreshCounts();if(view==="approvals")loadApprovals()});
-on("session.started",d=>{if(d.taskId){live[d.taskId]=d.role;if(view==="board")soon(loadBoard)}});on("session.ended",d=>{if(d.taskId){delete live[d.taskId];if(view==="board")soon(loadBoard)}});
+on("session.started",d=>{if(d.taskId){live[d.taskId]=d.role;if(view==="board")soon(refreshBoard)}});on("session.ended",d=>{if(d.taskId){delete live[d.taskId];if(view==="board")soon(refreshBoard)}});
 on("memory.created",()=>{refreshCounts();if(view==="brain")soon(loadBrain)});
 on("ui.changed",()=>{if(view==="home")soon(loadHome);loadTheme()});on("ui.pending",d=>toast("Dashboard change needs approval",d.title,"warn",()=>go("home")));
 on("forge.active",d=>toast("New tool available",d.name,"ok"));on("forge.pending",d=>{toast("Forged tool awaiting approval",d.name,"warn",()=>go("forge"));notifyOS("Tool approval",d.name)});
