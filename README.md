@@ -2,7 +2,9 @@
 
 **A coding agent that gets better at your codebase the more you use it.** It remembers what it learns, builds its own tools, and runs on any model, including one on your own computer.
 
-![The Meelin dashboard: what needs you, open work and recent agent sessions (example project)](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/overview.jpg)
+![20-second demo. Session 1: the user says that this project never throws errors. Session 2, a new chat: Meelin writes a function that returns an error object without being told again](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo.gif)
+
+*A real recording with a local model; waiting time is shortened. Without the memory, the same model wrote `throw new TypeError(…)`.*
 
 ```
 npm install -g meelin
@@ -120,6 +122,8 @@ meelin skills keep <skill> global      # the same for skills
 The Forge page in the dashboard has the same controls.
 
 ## Features
+
+![The Meelin dashboard: what needs you, open work and recent agent sessions (example project)](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/overview.jpg)
 
 ```
 meelin                                 # chat in this project; type / for commands, exit to leave
