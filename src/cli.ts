@@ -551,7 +551,8 @@ async function main() {
     case "spec": {
       const S = await import("./spec"), [sub = "ls", ...a] = pos;
       const mark: Record<string, string> = { draft: c.y("waits for your approval"), changed: c.y("changed since your approval"), approved: c.cy("approved, not built"), building: c.cy("being built"), built: c.g("built, every requirement met"), failing: c.r("built, but requirements are not met") };
-      const show = (s: Spec) => `${c.b(s.title)} ${mark[s.state]}\n${c.d(`specs/${s.name}/spec.md`)}\n${s.requirements.map((r) => { const v = s.verdicts.find((x) => x.id === r.id); return `  ${v ? (v.ok ? c.g("✓") : c.r("✗")) : c.d("·")} ${r.id} ${r.text}${v ? c.d(`\n      ${v.why}`) : ""}`; }).join("\n")}${s.tasks.length ? `\n${s.tasks.map((t) => `  ${t.done ? c.g("☑") : "☐"} ${t.id} ${t.title} ${c.d(`(${t.reqs.join(", ")})`)}`).join("\n")}` : ""}`;
+      const brief = (t: string) => (t.length > 100 ? `${t.slice(0, 99).trimEnd()}…` : t);
+      const show = (s: Spec, full = true) => `${c.b(s.title)} ${mark[s.state]}\n${c.d(`specs/${s.name}/spec.md`)}\n${s.requirements.map((r) => { const v = s.verdicts.find((x) => x.id === r.id); return `  ${v ? (v.ok ? c.g("✓") : c.r("✗")) : c.d("·")} ${r.id} ${r.text}${v ? c.d(`\n      ${v.why}`) : ""}`; }).join("\n")}${s.tasks.length ? `\n${s.tasks.map((t) => `  ${t.done ? c.g("☑") : "☐"} ${t.id} ${full ? t.title : brief(t.title)} ${c.d(`(${t.reqs.join(", ")})`)}`).join("\n")}` : ""}`;
       if (sub === "ls" || sub === "list") return console.log(S.listSpecs(ctx).map((s) => `${s.name.padEnd(30)} ${mark[s.state]} ${c.d(`${s.requirements.length} requirements, ${s.tasks.filter((t) => t.done).length}/${s.tasks.length} tasks`)}`).join("\n") || 'no specs yet. Start one: meelin spec new "<what you want>"');
       if (sub === "new") { const s = await inTerminal((t) => S.newSpec(ctx, a.join(" "), t, f.name ? String(f.name) : undefined)); return console.log(`\n${show(s)}\n\nRead it and change what you like. Then:\n  meelin spec approve ${s.name}\n  meelin spec build ${s.name}`); }
       if (!a[0]) throw new Error(`usage: meelin spec ${sub} <name>`);
@@ -560,7 +561,7 @@ async function main() {
       const run = sub === "plan" ? S.planSpec : sub === "build" ? S.buildSpec : sub === "check" ? S.checkSpec : null;
       if (!run) throw new Error("use: meelin spec ls | new \"<idea>\" | show|approve|plan|build|check <name>");
       const s = await inTerminal((t) => run(ctx, a[0], t));
-      console.log(`\n${show(s)}`);
+      console.log(`\n${show(s, sub === "plan")}${sub === "plan" ? "" : `\n\n${s.state === "built" ? c.g("✓") : c.r("✗")} ${s.verdicts.filter((v) => v.ok).length} of ${s.requirements.length} requirements met`}`);
       process.exitCode = sub !== "plan" && s.state !== "built" ? 1 : 0;
       return;
     }
@@ -735,11 +736,11 @@ async function main() {
       return;
     }
     case "bench": {
-      const { runBench, renderBench, SUITES } = await import("./bench");
+      const { runBench, renderBench, SUITES } = await import("./bench"), { findCodex } = await import("./benchcodex");
       const suite = String(f.suite ?? "builtin");
       if (suite !== "full" && !Object.hasOwn(SUITES, suite)) throw new Error(`unknown suite "${suite}" (use ${Object.keys(SUITES).join(", ")}, full)`);
       const { resolveModel } = await import("./providers");
-      const harnesses = String(f.harness ?? (suite === "full" ? "meelin,claude-code,meelin-no-memory,claude-code-no-memory" : "meelin,claude-code")).split(",");
+      const harnesses = String(f.harness ?? (suite === "full" ? ["meelin", "claude-code", "codex"].filter((h) => h !== "codex" || findCodex()).flatMap((h) => [h, `${h}-no-memory`]).join(",") : "meelin,claude-code")).split(",");
       if (typeof f.model === "string") for (const role of Object.keys(ctx.config.models)) if (role !== "embedder") (ctx.config.models as Record<string, string>)[role] = f.model; // this run only, never saved
       const m = resolveModel(ctx, "coder");
       console.log(c.d(`same model for all: ${m.provider}/${m.model} · harnesses: ${harnesses.join(", ")}`));
@@ -751,7 +752,7 @@ async function main() {
         const timeoutS = f.timeout ? +f.timeout : 900, meta = fullMeta(ctx, timeoutS);
         const file = typeof f.resume === "string" ? f.resume : join(dir, `full-${stamp}.json`);
         const old = typeof f.resume === "string" ? JSON.parse(readFileSync(file, "utf8")) : null;
-        if (old) for (const k of ["model", "Meelin source", "Claude Code", "limits"]) if (old.meta[k] !== meta[k]) throw new Error(`cannot resume: ${k} changed (${old.meta[k]} → ${meta[k]}); mixed results would not be comparable`);
+        if (old) for (const k of ["model", "Meelin source", "Claude Code", "Codex", "limits"]) if (old.meta[k] !== meta[k]) throw new Error(`cannot resume: ${k} changed (${old.meta[k]} → ${meta[k]}); mixed results would not be comparable`);
         const rows: any[] = (old?.rows ?? []).filter((r: any) => !r.error);
         const save = () => { writeFileSync(file, JSON.stringify({ meta, rows }, null, 2)); writeFileSync(file.replace(/\.json$/, ".md"), renderFull({ meta, rows })); };
         await runFull(ctx, { harnesses, areas: list(f.area), only: list(f.only), repeat: f.repeat ? +f.repeat : 1, timeoutS, done: [...rows],

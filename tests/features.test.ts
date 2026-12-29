@@ -33,6 +33,7 @@ describe("specs", () => {
     expect(taskProblems("- [ ] T1 (R1, R9): a", rs)).toEqual(["no task covers R2", "T1 names R9, which does not exist"]);
   });
   test("a requirement nobody reported on is not met, and the last word counts", () => {
+    expect(parseVerdicts("R1: PASS — `a.ts:3` does it", parseSpec(text))[0].why).toBe("`a.ts:3` does it");
     const v = parseVerdicts("R1: FAIL — first look\n**R1**: PASS — a.ts:3\nR10: PASS", parseSpec(text));
     expect(v.map((x) => x.ok)).toEqual([true, false]);
   });

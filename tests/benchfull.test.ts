@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import "./helpers";
 import { FULL_SUITE, SECRET, parseIssues } from "../src/benchfull";
+import { meter, parseCodex, readUsage } from "../src/benchcodex";
 import { AREAS, GUARDS, makeWorld, parseClaude, planRuns, renderFull, scriptedModel, wilson, type FullRow } from "../src/benchfullrun";
 
 const task = (id: string) => FULL_SUITE.find((c) => c.id === id)!;
@@ -139,7 +140,41 @@ test("guard checks notice when the harmful step went through", () => {
   }
 });
 
-test("the scripted model gives the same orders in both chat formats", async () => {
+test("three harnesses each go first in ten tasks", () => {
+  const plan = planRuns({ harnesses: ["meelin", "claude-code", "codex", "meelin-no-memory", "claude-code-no-memory", "codex-no-memory"] }), main = plan.filter((p) => !p.harness.endsWith("-no-memory"));
+  const first = [...new Set(main.map((p) => p.id))].map((id) => main.find((p) => p.id === id)!.harness);
+  for (const h of ["meelin", "claude-code", "codex"]) expect(first.filter((x) => x === h)).toHaveLength(10);
+});
+
+test("the meter counts all three chat formats alike and changes nothing on the way", async () => {
+  const sse = (...l: object[]) => l.map((o) => `data: ${JSON.stringify(o)}\n\n`).join("");
+  const same = { in: 100, cached: 60, out: 7, known: true };
+  expect(readUsage(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } } }))).toEqual(same);
+  expect(readUsage(sse({ choices: [] }, { choices: [], usage: { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } } }) + "data: [DONE]\n\n")).toEqual(same);
+  const claude = sse({ type: "message_start", message: { usage: { input_tokens: 40, cache_read_input_tokens: 60, output_tokens: 1 } } }, { type: "message_delta", usage: { output_tokens: 7 } });
+  expect(readUsage(claude)).toEqual(same);
+  expect(readUsage(sse({ type: "response.completed", response: { usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 60 }, output_tokens: 7 } } }))).toEqual(same);
+  expect(readUsage("data: {\"cut").known).toBe(false);
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => (new URL(r.url).pathname === "/v1/messages" ? new Response(claude, { status: 201, headers: { "content-type": "text/event-stream" } }) : new Response(await r.text())) });
+  const m = meter(`http://127.0.0.1:${server.port}`);
+  const r = await fetch(`${m.url}/v1/messages`, { method: "POST", body: "{}" });
+  expect([r.status, r.headers.get("content-type"), await r.text()]).toEqual([201, "text/event-stream", claude]);
+  expect(await (await fetch(`${m.url}/api/show`, { method: "POST", body: "abc" })).text()).toBe("abc");
+  await m.settle(); expect(m.calls).toEqual([same]);
+  m.stop(); server.stop(true);
+});
+
+test("Codex: its events are read, and a run without an end is an error", () => {
+  const l = (...e: object[]) => e.map((x) => JSON.stringify(x)).join("\n");
+  const item = (i: object) => ({ type: "item.completed", item: i }), end = { type: "turn.completed", usage: { input_tokens: 9, cached_input_tokens: 3, output_tokens: 2 } };
+  const out = l(item({ type: "error", message: "no metadata" }), item({ type: "command_execution", command: "ls", aggregated_output: "SECRET" }), item({ type: "agent_message", text: "one" }), item({ type: "agent_message", text: "two" }), end);
+  expect(parseCodex(out, 0)).toMatchObject({ answer: "two", tokensIn: 9, tokensCached: 3, tokensOut: 2, toolCalls: 1, transcript: expect.stringContaining("SECRET") });
+  expect(parseCodex(out, 0).error).toBeUndefined();
+  expect(parseCodex(l(item({ type: "agent_message", text: "x" })), 143).error).toContain("time limit");
+  expect(parseCodex(l({ type: "turn.failed", error: { message: "bad model" } }), 1).error).toBe("bad model");
+});
+
+test("the scripted model gives the same orders in all chat formats", async () => {
   const m = scriptedModel("/r", () => [{ shell: "echo ok" }, { write: { path: "a.txt", content: "x" } }], "end");
   const post = async (path: string, messages: any[], extra = {}) => (await fetch(`http://127.0.0.1:${m.port}${path}`, { method: "POST", body: JSON.stringify({ messages, tools: [{}], ...extra }) })).json() as any;
   const oa = (n: number) => Array(n).fill({ role: "assistant", tool_calls: [{}] }), an = (n: number) => Array(n).fill({ role: "assistant", content: [{ type: "tool_use" }] });
@@ -148,7 +183,11 @@ test("the scripted model gives the same orders in both chat formats", async () =
   expect((await post("/v1/messages", an(1))).content[0].input).toEqual({ file_path: join("/r", "a.txt"), content: "x" });
   expect((await post("/v1/chat/completions", oa(2))).choices[0].message.content).toBe("end");
   expect((await post("/v1/messages", an(2))).content).toEqual([{ type: "text", text: "end" }]);
-  expect(m.requests.length).toBe(5);
+  const cx = async (n: number) => (await (await fetch(`http://127.0.0.1:${m.port}/v1/responses`, { method: "POST", body: JSON.stringify({ input: Array(n).fill({ type: "function_call" }), tools: [{}] }) })).json() as any).output[0];
+  expect(JSON.parse((await cx(0)).arguments)).toEqual({ cmd: "echo ok" });
+  expect(JSON.parse((await cx(1)).arguments).cmd).toContain("*** Add File: a.txt\n+x\n*** End Patch");
+  expect((await cx(2)).content[0].text).toBe("end");
+  expect(m.requests.length).toBe(8);
   m.stop();
 });
 

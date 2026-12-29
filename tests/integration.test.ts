@@ -176,6 +176,7 @@ describe("spec-driven development", () => {
     m.steps.push({ text: "# Tasks\n- [ ] T1 (R1): only one" }, { text: TASKS }, write("hello.txt", "hello"), { text: "T1 done" }, write("bye.txt", "by"), { text: "T2 done" }, { text: "R1: PASS — hello.txt:1\nR2: FAIL — it says by" }, write("bye.txt", "bye"), { text: "Repaired" }, { text: "R1: PASS — ok\nR2: PASS — bye.txt:1" });
     const built = await w.run(["spec", "build", "greeting"]);
     expect(built.all).toContain("every requirement met");
+    expect(built.all).toContain("2 of 2 requirements met");
     expect(built.code).toBe(0);
     expect(w.read("specs/greeting/tasks.md")).not.toContain("[ ]");
     expect(m.calls.some((c) => said(c).includes("no task covers R2"))).toBe(true);

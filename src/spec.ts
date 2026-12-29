@@ -59,7 +59,7 @@ export function taskProblems(text: string, rs: Requirement[]): string[] {
 /** Lines like "R1: PASS — why". What was not reported counts as not met. */
 export function parseVerdicts(text: string, rs: Requirement[]): Verdict[] {
   return rs.map((r) => {
-    const m = [...text.matchAll(new RegExp(`^\\W*${r.id}\\W+(PASS|FAIL)\\b\\W*(.*)$`, "gim"))].at(-1);
+    const m = [...text.matchAll(new RegExp(`^\\W*${r.id}\\W+(PASS|FAIL)\\b[^\\w\`"'(\\[]*(.*)$`, "gim"))].at(-1);
     return m ? { id: r.id, ok: m[1].toUpperCase() === "PASS", why: m[2].replace(/\*+$/, "").trim() } : { id: r.id, ok: false, why: "the reviewer said nothing about it" };
   });
 }
