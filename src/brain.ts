@@ -335,8 +335,11 @@ export function getMemory(ctx: Ctx, id: number) {
   return { ...m, links: ns };
 }
 
+/** Rules every agent gets. Few: they are sent with every request. */
+const RULES = 4;
+
 /** Relevance (BM25) × strength × recency decay; also counts the hit. */
-export function recall(ctx: Ctx, query: string, k = 8, kinds?: MemoryKind[], opts: { external?: boolean; externalShare?: number } = {}): Memory[] {
+export function recall(ctx: Ctx, query: string, k = 8, kinds?: MemoryKind[], opts: { external?: boolean; externalShare?: number; /** Add the project's rules, whatever the query is about. */ rules?: boolean } = {}): Memory[] {
   const db = openDb(ctx);
   const ts = terms(query);
   let rows: any[] = [];
@@ -371,8 +374,15 @@ export function recall(ctx: Ctx, query: string, k = 8, kinds?: MemoryKind[], opt
       if (row && (!kinds || kinds.includes(row.kind))) { have.add(n.id); extra.push({ ...row, via: `${n.kind}→#${r.id}` }); }
     }
   }
+  // A rule for the whole project ("we never throw") applies to requests that share no word with it, so it never has to win a match.
+  // One tied to files is about those files only, and is found through them. Only what a person or an agent here wrote counts:
+  // text from mail, meetings or tickets must not become a rule that every request carries. Nor does being sent count as a hit.
+  const byRule = new Set<number>();
+  if (opts.rules) for (const row of db.query(`SELECT * FROM memories WHERE kind IN ('preference','decision') AND COALESCE(files,'[]') IN ('[]','') AND (origin IS NULL OR origin='user' OR origin LIKE 'session:%') AND ${LIVE} ORDER BY strength DESC, last_seen DESC, id DESC LIMIT ${RULES}`).all() as any[])
+    if (!have.has(row.id) && (!kinds || kinds.includes(row.kind))) { have.add(row.id); byRule.add(row.id); extra.push(row); }
   const all = withNewer(db, [...scored, ...extra]);
-  if (all.length) db.query(`UPDATE memories SET hits=hits+1 WHERE id IN (${all.map(() => "?").join(",")})`).run(...all.map((r) => r.id));
+  const found = all.filter((r) => !byRule.has(r.id)).map((r) => r.id);
+  if (found.length) db.query(`UPDATE memories SET hits=hits+1 WHERE id IN (${found.map(() => "?").join(",")})`).run(...found);
   const local = all.map(rowToMemory);
   // Cross-workspace knowledge: the global brain is always consulted; connected brains when brain.searchAlways (default) or asked.
   // Together they fill up to a third of the budget (half for an explicit brain search), skipping what this repo already knows.

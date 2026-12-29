@@ -363,7 +363,7 @@ export const BUILTIN: Tool[] = [
     caps: ["write"], tags: ["memory", "learn", "note"],
     spec: {
       name: "remember",
-      description: "Store a durable memory about this codebase or team (only verified, specific knowledge). When something you recalled is no longer true, store the new statement with replaces = the old note's number.",
+      description: "Store a durable memory about this codebase or team (only verified, specific knowledge). A rule for the whole project is a preference or decision without files: every later agent sees it. When something you recalled is no longer true, store the new statement with replaces = the old note's number.",
       parameters: obj({ kind: { type: "string", enum: MEMORY_KINDS }, text: { type: "string" }, files: { type: "array", items: { type: "string" } }, replaces: { type: "integer", description: "number of the note this one corrects" } }, ["kind", "text"]),
     },
     async run(a, env) {

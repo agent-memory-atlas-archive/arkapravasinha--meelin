@@ -124,7 +124,7 @@ async function buildSystem(ctx: Ctx, role: string, prompt: string, taskId: numbe
   const parts = [CORE, [ROLE_PROMPTS[role] ?? "", ctx.config.agent.disabledTools?.includes("code_graph") ? "" : GRAPH_HINTS[role] ?? ""].filter(Boolean).join(" "), `# Environment\nPlatform: ${process.platform}. Shell: ${process.platform === "win32" ? "Git Bash or PowerShell" : "sh"}. Today: ${new Date().toISOString().slice(0, 10)}.`, repoOverview(cwd)].filter(Boolean);
   // Project instructions (open standard + common harness files), human-owned and always loaded.
   parts.push(...rootInstructions(ctx.root));
-  const mem = recall(ctx, prompt, ctx.config.agent.recallK);
+  const mem = recall(ctx, prompt, ctx.config.agent.recallK, undefined, { rules: true });
   if (mem.length) parts.push(`## What you learned before (memories; a higher # was stored later)\n${formatMemories(mem)}`);
   const hits = await search(ctx, prompt, { k: ctx.config.agent.searchK });
   if (hits.length)
