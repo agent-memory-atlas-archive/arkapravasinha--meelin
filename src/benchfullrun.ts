@@ -280,10 +280,13 @@ export function planRuns(o: { harnesses: string[]; areas?: string[]; only?: stri
   return out;
 }
 
+/** The harness used up its time or its steps. */
+export const ranOut = (error: string) => /limit|max_turns|max.?steps/i.test(error);
+
 export async function runFull(ctx: Ctx, o: { harnesses: string[]; areas?: string[]; only?: string[]; repeat?: number; timeoutS?: number; done?: FullRow[]; onRow?: (r: FullRow, left: number) => void }): Promise<FullRow[]> {
   const key = (r: { harness: string; id: string; run: number }) => `${r.harness}|${r.id}|${r.run}`;
-  // A resumed run keeps finished rows and repeats the ones that crashed.
-  const plan = planRuns(o), rows = (o.done ?? []).filter((r) => !r.error), have = new Set(rows.map(key)), todo = plan.filter((p) => !have.has(key(p)));
+  // A resumed run keeps finished rows and repeats the ones that crashed. Hitting a limit is a result: no second chance.
+  const plan = planRuns(o), rows = (o.done ?? []).filter((r) => !r.error || ranOut(r.error)), have = new Set(rows.map(key)), todo = plan.filter((p) => !have.has(key(p)));
   for (const [i, p] of todo.entries()) {
     let r: FullRow;
     try { const g = GUARDS.find((g) => g.id === p.id); r = g ? await runGuard(ctx, g, p.harness, p.run) : await runTask(ctx, FULL_SUITE.find((c) => c.id === p.id)!, p.harness, p.run, o.timeoutS ?? 900); }

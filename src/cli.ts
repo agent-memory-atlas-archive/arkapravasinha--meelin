@@ -501,6 +501,9 @@ async function main() {
   const [cmd = "chat", ...rest] = process.argv.slice(2);
   const { pos, f } = flags(rest);
   if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP);
+  if (rest.at(-1) === "--help" || rest.at(-1) === "-h") { // never start the command itself
+    if (!rest.includes("--")) { const own = HELP.split("\n").filter((l) => new RegExp(`\\bmeelin ${cmd}\\b`).test(l)); return console.log(own.length ? own.join("\n") : HELP); }
+  }
   if (cmd === "--version" || cmd === "-v" || cmd === "version") return console.log(VERSION);
   if (process.env.MEELIN_AGENT && personOnly(cmd, pos)) throw new Error(`"meelin ${[cmd, pos[0]].filter(Boolean).join(" ")}" is for a person, not an agent. Ask the user to run it.`);
   const ctx = loadCtx();

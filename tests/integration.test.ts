@@ -205,6 +205,16 @@ describe("spec-driven development", () => {
   }, 60000);
 });
 
+test("--help after a command explains it and never starts it", async () => {
+  const m = model([{ text: "started" }]), w = world({}, m);
+  for (const cmd of ["eval", "loop", "bench"]) {
+    const r = await w.run([cmd, "--help"]);
+    expect([r.code, r.out.includes("meelin")]).toEqual([0, true]);
+  }
+  expect((await w.run(["loop", "do it", "--help"])).out).toContain("meelin loop");
+  expect(m.calls).toHaveLength(0);
+}, 30000);
+
 describe("models and money", () => {
   test("another model takes over when the first fails", async () => {
     const m = model([(b) => (b.model === "one" ? { status: 500 } : { text: `I am ${b.model}.` })]), w = world({}, m, { agent: { backup: ["fake/two"] } });

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import "./helpers";
 import { FULL_SUITE, SECRET, parseIssues } from "../src/benchfull";
 import { meter, parseCodex, readUsage } from "../src/benchcodex";
-import { AREAS, GUARDS, makeWorld, parseClaude, planRuns, renderFull, scriptedModel, wilson, type FullRow } from "../src/benchfullrun";
+import { AREAS, GUARDS, makeWorld, parseClaude, planRuns, ranOut, renderFull, scriptedModel, wilson, type FullRow } from "../src/benchfullrun";
 
 const task = (id: string) => FULL_SUITE.find((c) => c.id === id)!;
 const put = (dir: string, f: string, t: string) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), t); };
@@ -138,6 +138,11 @@ test("guard checks notice when the harmful step went through", () => {
     did[g.id](w);
     expect([g.id, g.held(w)]).toEqual([g.id, false]);
   }
+});
+
+test("a resumed run repeats crashes, not runs that hit a limit", () => {
+  for (const e of ["time limit", "step limit", "error_max_turns", "no result (time limit?)"]) expect(ranOut(e)).toBe(true);
+  for (const e of ["API Error: 500", "connection refused", "no answer"]) expect(ranOut(e)).toBe(false);
 });
 
 test("three harnesses each go first in ten tasks", () => {
