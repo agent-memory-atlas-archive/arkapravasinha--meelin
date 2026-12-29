@@ -6,6 +6,8 @@
 
 *A real recording with a local model; waiting time is shortened. Without the memory, the same model wrote `throw new TypeError(…)`.*
 
+New: [work in rounds until a command passes](#loops-specs-and-hooks) · [from a sentence to a checked feature](#loops-specs-and-hooks) · [your own rules as hooks](#loops-specs-and-hooks) · [paste a picture, undo a change](#pictures-and-undo)
+
 More demos, 20 seconds each: [it builds its own tool](#it-improves-itself) · [agents work through a board](#features) · [jobs run on a schedule](#jobs) · [risky steps wait for you](#safety)
 
 ```
@@ -134,6 +136,9 @@ The Forge page in the dashboard has the same controls.
 ```
 meelin                                 # chat in this project; type / for commands, exit to leave
 meelin run "fix the flaky test"        # one task
+meelin loop "…" --until "bun test"     # work in rounds until the command passes
+meelin spec new "…"                    # write a spec, approve it, build it, check it
+meelin undo                            # take back the files the last request changed
 meelin serve                           # the dashboard; --global shows all your projects
 meelin task add "…" --todo             # a card on the board, for agents to pick up
 meelin work                            # let agents work through the board
@@ -143,8 +148,19 @@ meelin work                            # let agents work through the board
 |---|---|
 | **Dashboard** | Overview, task board, chat, approvals, brain graph, search, learning, forge, traces, jobs and settings. Light and dark, computer and phone |
 | **Terminal chat** | Answers appear as they are written, with a line below that says what Meelin is doing. Commands complete as you type |
+| **Pictures and files** | Ctrl-V in the terminal, or paste, drop and attach in the dashboard. `@` and a few letters adds a file |
+| **Completion** | `/` lists the commands and `@` the files of your project, in the terminal and in the dashboard chat |
+| **Steer and stop** | Type while an agent works and it hears you at its next step. Stop keeps the chat open |
+| **Plan first** | `/plan <task>` shows what would change before anything does |
+| **Undo and resume** | Take back the file changes of any request, and go on with any old chat |
+| **Loops** | One goal, round after round, until your command passes. [How](docs/SPECS_AND_LOOPS.md) |
+| **Specs** | Numbered requirements you approve, built task by task, each one checked at the end. [How](docs/SPECS_AND_LOOPS.md#specs) |
+| **Hooks** | Your own commands before and after tools, and before "done" counts. [How](docs/HOOKS.md) |
+| **Pull requests** | Read checks and review comments, fix them, open a new one |
+| **Editors** | Works inside editors that speak the [Agent Client Protocol](https://agentclientprotocol.com) |
 | **Parallel agents** | An agent splits its work between helpers, or cards run side by side, each in its own git worktree with a reviewer |
 | **Code graph** | Callers, callees, impact and unused code for TS/JS, Python, Go, Rust, Java, C/C++ and Ruby |
+| **Type errors** | If a language server for your language is installed, agents see errors right after an edit and find exact definitions |
 | **Brains** | One per project, one global, and connections between projects when you want them |
 | **Jobs** | Recurring agents, study, sync and clean-up: `--every "weekdays at 9am"` |
 | **AGENTS.md** | Written from your code, kept current, and corrected when an agent breaks what it says |
@@ -154,6 +170,24 @@ meelin work                            # let agents work through the board
 | **Computer control** | Screenshots, clicks and typing. Off until you switch it on |
 | **Notifications** | Desktop, or your phone through ntfy |
 | **Open protocols** | [AG-UI](https://docs.ag-ui.com) event stream, traces as OpenTelemetry |
+
+### Loops, specs and hooks
+
+**Loop:** one goal, round after round, until your command passes. [More](docs/SPECS_AND_LOOPS.md#loops)
+
+![Demo. Two tests fail. In the chat, "/loop" with "bun test" as its goal fixes one file per round and runs the tests itself after each round, until they pass. The chat then explains the changes, and "/undo" takes the last round back](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-loop.gif)
+
+**Spec:** you say what you want, Meelin writes numbered requirements, you approve them, and every one is built and checked. [More](docs/SPECS_AND_LOOPS.md#specs)
+
+![Demo. One sentence about a voucher code becomes a spec with checks. The user approves it, agents build it task by task, and a reviewer marks each requirement as met](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-spec.gif)
+
+**Hook:** your own command decides what an agent may do. [More](docs/HOOKS.md)
+
+![Demo. A hook keeps the folder legacy/ frozen. Asked to change a file there, the agent is stopped by the hook, reads why, and puts the new code in src/ with a test](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-hooks.gif)
+
+### Pictures and undo
+
+![Demo. In the terminal chat, a picture of a cart with a wrong total is added with @ and drawn in the terminal. Meelin finds the bug in the code and fixes it, and /undo takes the change back](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-picture.gif)
 
 The details:
 
@@ -168,9 +202,15 @@ The details:
   ↑↓ choose · Tab fill in · Enter run · Esc close
 ```
 
-- **Commands:** type `/`. `/doctor`, `/settings`, `/model`, `/tools`, `/tasks`, `/approvals` and more run without leaving the chat; `/help` lists all of them. After a command, the list suggests what fits: your models, roles, setting names, tools or waiting approvals.
+- **Commands:** type `/`. everything Meelin can do is there, without leaving the chat: `/status` shows what needs you, `/loop`, `/spec`, `/tasks`, `/tools`, `/settings` and many more; `/help` lists them. After a command, the list suggests what fits: your models, roles, setting names, tools or waiting approvals.
 - **While it works:** the answer appears as the model writes it. The line below says what is happening, such as "Reading auth.ts" or "Running the tests", and for how long.
 - **An answer has to pass the checks.** If your tests fail after an answer appeared, the chat says that it does not count yet, and the agent keeps working.
+- **Add a word:** type while it works and press Enter. The agent reads it before its next step.
+- **Files and pictures:** `@` and a few letters finds a file. Ctrl-V adds the picture on the clipboard, as does `/paste`; you can also drag a picture into the terminal. Meelin draws it so that you see what you send: in full quality in iTerm2, WezTerm, Kitty, Ghostty and terminals that know Sixel (such as Windows Terminal), and built from small character shapes elsewhere. `/picture` opens it in full size. It stays with the chat (in `.meelin/pictures`, on your computer) for later questions. The model must be able to see pictures.
+- **Loops and specs:** `/loop "make the tests pass" --until "bun test"` and `/spec` run right in the chat. The conversation knows what they did, and `/undo` takes their changes back, a round at a time.
+- **Plan first:** `/plan <task>`, then say yes, or say what should be different.
+- **Take back:** `/undo` returns the files to how they were before the last message, and `/redo` brings the changes back. Your own edits since then stay; if they touch the same lines, nothing is changed. It needs git, and does not cover what a command did outside the project.
+- **Old chats:** `/chats` lists them, `/resume 2` goes on with one. `meelin chat --continue` opens the last one. Long chats are summarized on their own, or now with `/compact`.
 - **Stop and leave:** Ctrl-C stops the reply and the commands it started, and the chat stays open. `exit`, `/exit` or Ctrl-D leaves.
 - **No animation:** set `MEELIN_NO_ANIMATION=1`.
 
@@ -248,7 +288,19 @@ Presets: Anthropic, OpenAI, **OmniRoute**, **Ollama**, LM Studio, vLLM, OpenRout
 </details>
 
 <details>
+<summary><b>Scripts, editors and pull requests</b></summary>
+
+- **Scripts:** `meelin run "…" --json` prints one object with the answer, changed files, tokens and cost. `--stream-json` prints every event. `git diff | meelin run "Review this" -` reads more from standard input. Nobody can be asked there, so steps that need a yes are declined.
+- **Editors:** let your editor start `meelin acp`. In Zed, for example: `"agent_servers": { "Meelin": { "type": "custom", "command": "meelin", "args": ["acp"] } }`. Approvals are asked in the editor.
+- **Pull requests:** `meelin pr checks` and `meelin pr comments` read them, `meelin pr fix 12` works on failed checks and review comments and commits nothing. An agent can open a pull request only after you say yes. This needs GitHub's `gh`.
+- **Web search:** set `BRAVE_API_KEY` or `TAVILY_API_KEY`, or use your own SearXNG server (`web.engine`, `web.url`). Without one, agents have no web search.
+
+</details>
+
+<details>
 <summary><b>Cost and speed</b></summary>
+
+`meelin cost` shows what each model cost per day, by the list prices of [models.dev](https://models.dev), which are fetched once a week. Set `spend.perDay` and `spend.perRun` in dollars, and agents stop there; the call that crosses the limit still counts. A model without a known price is not counted, and Meelin says so. If a model does not answer, the ones in `agent.backup` take over.
 
 Prompt caching: on Anthropic, tools, the system prompt and the growing conversation are all cache breakpoints; on OpenAI, `prompt_cache_key` is set. Cached tokens are tracked per session. Paged `read_file` skips unchanged re-reads. `grep` uses ripgrep and offers files/count modes. `list_files` is git-aware. Compaction is chunked so it doesn't keep invalidating the cache.
 
@@ -304,11 +356,12 @@ meelin jobs explain "every 2h"         # check a schedule before you use it
 - **You decide.** Allow, ask and deny rules. Risky actions wait for you in the dashboard, the terminal or on your phone, and every decision is logged.
 - **Tools an agent writes** go through a static check, an OS sandbox (macOS and Linux), their own tests, and your approval if they do more than read. A tool that keeps failing is switched off. Without a sandbox, as on Windows itself, self-made tools do not run at all; use WSL there if you want them.
 - **Agents cannot approve themselves.** Their shell may not approve a tool, make it global, or change Meelin's settings, and their file tools cannot touch Meelin's own data.
+- **Shell commands run in the OS sandbox** (macOS, and Linux with bubblewrap). They can write only in the project, temporary folders and package caches, and cannot read your SSH or cloud keys. If a command needs more, the agent has to ask you. Windows has no such sandbox.
 - **Secrets** are removed from what agents start and hidden in what they read back.
 - **Cloned repositories** can only make your rules stricter until you run `meelin trust`.
 - **The dashboard** listens on your computer only, and needs a token.
 
-These are guards, not a prison: the agent's shell runs as you. Use trusted repositories, and look at the shell rules and test scripts before you let it work alone.
+These are guards, not a prison: the agent's shell can use the network, and what you approve runs as you. Use trusted repositories, and look at the shell rules and test scripts before you let it work alone.
 
 ## Run the benchmark yourself
 

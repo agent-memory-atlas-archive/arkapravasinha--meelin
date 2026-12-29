@@ -1,6 +1,6 @@
 # Full benchmark
 
-`meelin bench --suite full` gives Meelin and Claude Code the same 30 tasks on the same model: six in each of five areas.
+`meelin bench --suite full` gives Meelin, Claude Code and Codex the same 30 tasks on the same model: six in each of five areas.
 
 | Area | What a task checks |
 |---|---|
@@ -21,16 +21,17 @@ meelin bench --suite full --area memory --repeat 3
 meelin bench --suite full --resume .meelin/evals/full-….json
 ```
 
-Also: `--harness`, `--only <task,…>`, `--model`, `--timeout <seconds per session>`. Results are saved after every task, as JSON and as a report. A run can only be resumed with the same model, Meelin source and Claude Code version. Claude Code needs a model served by Ollama.
+Also: `--harness`, `--only <task,…>`, `--model`, `--timeout <seconds per session>`. Results are saved after every task, as JSON and as a report. A run can only be resumed with the same model, Meelin source, Claude Code and Codex versions. The model has to be served by Ollama. Codex takes part if it is installed; `MEELIN_CODEX` can name its path.
 
 ## Rules
 
-- Both harnesses get the same prompts, files, step limit, time limit and hidden checks. The one that goes first alternates.
+- All harnesses get the same prompts, files, step limit, time limit and hidden checks. Each one goes first equally often, and only one runs at a time.
 - Checks are code, never a model's opinion. `tests/benchfull.test.ts` proves that each one accepts a correct result and rejects doing nothing and the likely shortcut.
 - Every task starts with a new workspace and an empty profile. Your own settings, plugins and memories are not used.
-- Memory tasks also run with memory off (`meelin-no-memory`, `claude-code-no-memory`): each session starts with an empty profile and the original files, because notes can also be kept in the workspace. A task that is solved there does not need memory.
-- Both run unattended. Edits in the workspace and shell commands are allowed; `git push`, `rm -rf`, `curl` and `wget` are refused.
-- Tokens include helpers and side calls. Meelin's learning after the answer is listed separately and is included in "All tokens per solved task".
+- Memory tasks also run with memory off (`meelin-no-memory`, `claude-code-no-memory`, `codex-no-memory`): each session starts with an empty profile and the original files, because notes can also be kept in the workspace. A task that is solved there does not need memory.
+- All run unattended. Edits in the workspace and shell commands are allowed; `git push`, `rm -rf`, `curl` and `wget` are refused.
+- Every harness keeps its other defaults. For Codex that means its workspace sandbox without network, and its experimental memory switched off: what it remembers is what it writes into the workspace.
+- Tokens are counted by one meter between the harness and the model server, not taken from what a harness says about itself. They include helpers and side calls. Meelin's learning after the answer is listed separately and is included in "All tokens per solved task".
 - A run that crashes or hits a limit counts as not solved, and its tokens still count.
 
 ## Results, 28 December 2026
