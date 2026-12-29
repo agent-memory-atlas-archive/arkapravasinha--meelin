@@ -75,6 +75,9 @@ const ROLE_TOOLS: Record<string, string[]> = {
   default: ["grep", "glob", "list_files", "multi_edit", "run_tests", "symbols", "code_graph", "git", "remember", "delegate"],
 };
 
+/** Tools that agents built, offered at once when they fit the request. The rest are found with `find_tools`. */
+const OWN_TOOLS = 3;
+
 /** Core tools + role tools + top-K semantically relevant tools for this prompt. */
 export async function selectTools(ctx: Ctx, role: string, prompt: string, k = 5): Promise<{ active: Set<string>; skills: ToolHit[] }> {
   const tools = await allTools(ctx);
@@ -83,10 +86,13 @@ export async function selectTools(ctx: Ctx, role: string, prompt: string, k = 5)
   for (const n of ROLE_TOOLS[role] ?? ROLE_TOOLS.default) if (tools.has(n)) active.add(n);
   const found = await findTools(ctx, prompt, k + 3);
   const skills: ToolHit[] = [];
+  // Tools built for this project come on top of the limit: the standard set alone can fill it, and then they would never be offered.
+  const own = found.filter((f) => f.kind === "tool" && tools.get(f.name)?.tags?.includes("forged")).slice(0, OWN_TOOLS);
   for (const f of found) {
-    if (f.kind === "tool" && active.size < 20) active.add(f.name);
+    if (f.kind === "tool" && active.size < 20 && !tools.get(f.name)?.tags?.includes("forged")) active.add(f.name);
     if (f.kind === "skill" && skills.length < 3) skills.push(f);
   }
+  for (const f of own) active.add(f.name);
   if (skills.length) active.add("use_skill");
   if (ctx.config.approval === "readonly") for (const n of [...active]) if (!tools.get(n)!.caps.every((c) => c === "read")) active.delete(n);
   return { active, skills };
