@@ -6,18 +6,18 @@
 
 *A real recording with a local model; waiting time is shortened. Without the memory, the same model wrote `throw new TypeError(…)`.*
 
-More demos, 20 seconds each: [it builds its own tool](#it-improves-itself) · [agents work through a board](#features) · [risky steps wait for you](#safety)
+More demos, 20 seconds each: [it builds its own tool](#it-improves-itself) · [agents work through a board](#features) · [jobs run on a schedule](#jobs) · [risky steps wait for you](#safety)
 
 ```
 npm install -g meelin
 meelin setup
 ```
 
-[What is different](#what-is-different) · [Benchmark](#benchmark) · [Install](#install) · [It improves itself](#it-improves-itself) · [Your tools stay yours](#your-tools-stay-yours) · [Features](#features) · [Safety](#safety) · [Contributing](#contributing)
+[What is different](#what-is-different) · [Benchmark](#benchmark) · [Install](#install) · [It improves itself](#it-improves-itself) · [Your tools stay yours](#your-tools-stay-yours) · [Features](#features) · [Jobs](#jobs) · [Safety](#safety) · [Contributing](#contributing)
 
 ## What is different
 
-Most coding agents start every session from zero. Meelin keeps what it learned and turns it into something it can use next time.
+Several coding agents now keep notes between sessions. Meelin goes further: it turns what it learned into searchable project memory, tested tools and skills, and uses them next time.
 
 | | What Meelin does |
 |---|---|
@@ -267,6 +267,33 @@ Prompt caching: on Anthropic, tools, the system prompt and the growing conversat
 `.meelin/config.json` → `connectors.jira {baseUrl,emailEnv,tokenEnv,jql,importTasks}`, `email {dir}` (.eml/.mbox), `meetings {dir}` (.vtt/.srt/.txt/.md; decisions become memories, action items become backlog cards).
 
 </details>
+
+## Jobs
+
+![Demo. A job called Morning triage is created for every weekday at 9am and run once: the agent finds three TODO and FIXME comments and adds a card to the board for each](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-jobs.gif)
+
+Recurring work, in plain English. Create jobs on the Jobs page, which has templates, or in the terminal:
+
+```
+# an agent with a prompt
+meelin jobs add "Morning triage" --every "every weekday at 9am" --prompt "Find new TODO and FIXME comments. Add one backlog card for each."
+meelin jobs add "Flaky test hunt" --every "every day at 7pm" --prompt "Run the tests. If one fails, find the cause and add a card. Do not change code."
+
+# a card on the board; --todo lets agents start on it
+meelin jobs add "Release notes" --every "fridays at 4pm" --title "Draft release notes" --todo
+
+# learning
+meelin jobs add "Learn the code" --every "daily at 6pm" --kind study
+meelin jobs add "Improve yourself" --every "sundays at 8pm" --kind evolve
+
+meelin jobs                            # all jobs and their next run
+meelin jobs run|pause|resume|rm|log <id>
+meelin jobs explain "every 2h"         # check a schedule before you use it
+```
+
+- **Jobs run while `meelin serve` is running.** If the computer was asleep, missed runs are made up for with one run.
+- **Your rules still apply.** Risky steps wait for your approval. A job that an agent proposes stays off until you switch it on.
+- **Failures stop themselves.** After three in a row, a job pauses and tells you.
 
 ## Safety
 
