@@ -251,9 +251,30 @@ function chatSources(ctx: Ctx): Sources {
 }
 
 /* ------------------------------------------------------------------ setup wizard */
+/** Lines piped into a command, kept until they are asked for. Null once the input has ended. */
+function pipedLines(): { next: () => Promise<string | null>; close: () => void } {
+  const rl = createInterface({ input: process.stdin }), waiting: string[] = [];
+  let want: ((line: string | null) => void) | null = null, ended = false;
+  const give = (line: string | null) => { const w = want; want = null; w?.(line); };
+  rl.on("line", (l) => { if (want) give(l); else waiting.push(l); });
+  rl.on("close", () => { ended = true; give(null); });
+  return { next: async () => (waiting.length ? waiting.shift()! : ended ? null : new Promise((done) => { want = done; })), close: () => rl.close() };
+}
+
 async function setup(ctx: Ctx) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const ask = async (q: string, d = "") => ((await rl.question(`${q}${d ? c.d(` [${d}]`) : ""}: `)).trim() || d);
+  // Without a terminal, answers come from the piped lines; a question nobody answers takes its suggestion.
+  const piped = process.stdin.isTTY ? null : pipedLines();
+  const rl = piped ? null : createInterface({ input: process.stdin, output: process.stdout });
+  let answered = !piped;
+  const ask = async (q: string, d = "") => {
+    const label = `${q}${d ? c.d(` [${d}]`) : ""}: `;
+    if (rl) return (await rl.question(label)).trim() || d;
+    const line = await piped!.next();
+    if (line !== null) answered = true;
+    const a = line?.trim() || d;
+    console.log(label + a);
+    return a;
+  };
   console.log(`\n${c.b("⚡ Meelin setup")} ${c.d(ctx.root)}\n`);
   writeDefaultConfig(ctx);
   console.log(c.d("Detecting providers (env keys, local servers)…"));
@@ -262,23 +283,30 @@ async function setup(ctx: Ctx) {
   if (!found.length) console.log(`  ${c.y("none detected")} — set e.g. ANTHROPIC_API_KEY / OPENAI_API_KEY, or run Ollama / OmniRoute.`);
   console.log(`\nPresets: ${Object.keys(PRESETS).join(", ")}  (any OpenAI/Anthropic-compatible URL works too)\n`);
   const prov = await ask("Primary provider", found[0]?.name ?? "anthropic");
+  if (!answered) { // nobody to ask: never replace settings somebody chose, and never save a guess that cannot work
+    const chosen = ctx.layers?.workspace?.models?.default ?? ctx.layers?.global?.models?.default;
+    if (chosen) { piped!.close(); console.log(c.d(`Already set up with ${chosen}: settings kept.`)); return finishSetup(ctx); }
+    if (!found.length) throw new Error("no model provider found, and no terminal to ask in. Set an API key or start Ollama, or run `meelin init` in a terminal");
+  }
   const preset = PRESETS[prov];
   let models: string[] = [];
   try { models = await listModels(ctx, prov); } catch {}
+  const chatModel = models.find((m) => !/embed/i.test(m));
   if (models.length) console.log(c.d(`  available: ${models.slice(0, 15).join(", ")}${models.length > 15 ? " …" : ""}`));
-  const def = await ask("Default model", preset?.suggest?.default ?? models[0] ?? "");
+  const def = await ask("Default model", preset?.suggest?.default ?? chatModel ?? "");
+  if (!def && piped) throw new Error(`${prov} offers no chat model. Add one, or run \`meelin init\` in a terminal`);
   const planner = await ask("Planner model (smartest)", preset?.suggest?.planner ?? def);
   const coder = await ask("Coder model", preset?.suggest?.coder ?? def);
   const reviewer = await ask("Reviewer model (another vendor reduces blind spots)", preset?.suggest?.reviewer ?? def);
   const reflector = await ask("Reflector model (cheap, fast)", preset?.suggest?.reflector ?? def);
-  const embedder = await ask("Embedding model (optional: provider/model, blank = BM25 only)", found.some((f) => f.name === "ollama") ? "ollama/nomic-embed-text" : "");
+  const embedder = await ask("Embedding model (optional: provider/model, blank = BM25 only)", found.some((f) => f.name === "ollama") && (answered || models.some((m) => m.startsWith("nomic-embed-text"))) ? "ollama/nomic-embed-text" : "");
   const q = (m: string) => (m.includes("/") && PRESETS[m.split("/")[0]] ? m : `${prov}/${m}`);
   const approval = await ask("Approval mode: auto (policy rules still ask) | ask (every write) | readonly", "auto");
   const ntfy = await ask("Phone push via ntfy topic (blank to skip)", "");
   const slack = await ask("Slack/Discord/Teams webhook URL env var name (blank to skip)", "");
   const ext = /^y/i.test(await ask("Study Claude Code / Codex chat histories for this repo to learn from past mistakes? (y/N)", "n"));
   const computer = /^y/i.test(await ask("Enable computer control (screenshots, clicks; every action asks)? (y/N)", "n"));
-  rl.close();
+  rl?.close(); piped?.close();
   saveConfig(ctx, (cfg) => {
     cfg.models = { default: q(def), planner: q(planner), coder: q(coder), reviewer: q(reviewer), reflector: q(reflector), ...(embedder ? { embedder: q(embedder) } : {}) };
     cfg.approval = approval;
@@ -286,6 +314,10 @@ async function setup(ctx: Ctx) {
     cfg.study = { ...cfg.study, externalHistories: ext };
     cfg.computer = { ...cfg.computer, enabled: computer };
   });
+  await finishSetup(ctx);
+}
+
+async function finishSetup(ctx: Ctx) {
   const ctx2 = loadCtx(ctx.root);
   console.log(`\n${c.d("Testing default model…")}`);
   const p = await pingModel(ctx2, ctx2.config.models.default!);
