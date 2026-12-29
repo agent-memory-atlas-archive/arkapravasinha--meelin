@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-29)
+
+### Fixed and improved
+
+- Cards on the board move as soon as agents finish (1e55f4a)
+- Offer the tools an agent built to later sessions (57cdcee)
+- Rules for the whole project always reach the agent (b34c658)
+
 ## 0.3.0 (2026-12-29)
 
 ### New
