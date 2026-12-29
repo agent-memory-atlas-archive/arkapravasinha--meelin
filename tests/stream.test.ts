@@ -5,7 +5,7 @@ import { visibleText, type Delta } from "../src/stream";
 import { runAgent } from "../src/agent";
 import { runShell } from "../src/tools";
 import { descendants, msysRows } from "../src/platform";
-import { LivePrinter, doing, seconds } from "../src/live";
+import { LivePrinter, Prose, doing, seconds } from "../src/live";
 
 let handler: (body: any, path: string, n: number) => Response, seen: { path: string; body: any }[] = [];
 const gw = Bun.serve({ port: 0, async fetch(q) { const body = await q.json(), path = new URL(q.url).pathname; seen.push({ path, body }); return handler(body, path, seen.length); } });
@@ -196,4 +196,17 @@ describe("stopping", () => {
     expect(descendants(rows.map((r) => [r.pid, r.ppid]), [900])).toEqual([900, 901]);
     expect(descendants([[2, 1], [1, 2], [3, 2]], [1])).toEqual([1, 2, 3]); // a loop (reused pids) ends
   });
+});
+
+test("markdown is styled while it arrives, whatever the pieces are", () => {
+  const text = "# Plan\n**Cause:** `src/a.ts` has 2**3 and a * b.\n- one\n  * two **bold**\n```ts\nconst x = `a` ** 2; // - no\n```\nEnd **open\nnext";
+  const want = "\x1b[1mPlan\x1b[0m\n\x1b[1mCause:\x1b[0m \x1b[36msrc/a.ts\x1b[0m has 2**3 and a * b.\n• one\n  • two \x1b[1mbold\x1b[0m\n\x1b[2m```ts\x1b[0m\nconst x = `a` ** 2; // - no\n\x1b[2m```\x1b[0m\nEnd \x1b[1mopen\x1b[0m\nnext";
+  const merge = (s: string) => s.replace(/\x1b\[0m\x1b\[(1|36|2)m/g, (m, c, i) => (s.slice(0, i).match(/.*\x1b\[(\d+)m/s)?.[1] === c ? "" : m)); // pieces of one bold word are closed and opened again
+  for (const size of [1, 2, 3, 7, 1000]) {
+    const p = new Prose(); let shown = "", plain = "";
+    for (let i = 0; i < text.length; i += size) { const r = p.add(text.slice(i, i + size)); shown += r.shown; plain += r.plain; }
+    const r = p.add("", true); shown += r.shown; plain += r.plain;
+    expect(merge(shown)).toBe(want);
+    expect(plain).toBe(Bun.stripANSI(want));
+  }
 });

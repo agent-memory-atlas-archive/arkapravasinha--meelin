@@ -1,12 +1,13 @@
 /** Parallel helpers: really concurrent, limited, isolated, merged whole or not at all, and never beyond the caller's permissions. */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, makeCtx, resetModel } from "./helpers";
 import { setChatOverride, type ChatResult, type Msg } from "../src/providers";
 import { runAgent } from "../src/agent";
 import { openDb } from "../src/db";
-import { parseTasks } from "../src/subagents";
+import { git as run, parseTasks, snapshot } from "../src/subagents";
 
 afterEach(resetModel);
 
@@ -90,6 +91,19 @@ describe("parallel helpers", () => {
     expect(git(ctx.root, "worktree", "list").trim().split("\n").length).toBe(1);
   });
 
+  test("a snapshot works when .meelin is in .gitignore, and sees a quick edit of the same length", async () => {
+    const ctx = makeCtx({ ".gitignore": ".meelin/\nnode_modules\n.env\n", ".env": "SECRET=1\n", "a.txt": "old\n" });
+    writeFileSync(join(ctx.root, "a.txt"), "new\n");
+    const commit = await snapshot(ctx.root, mkdtempSync(join(tmpdir(), "meelin-snap-")));
+    expect((await run(ctx.root, ["show", `${commit}:a.txt`])).trim()).toBe("new");
+    expect(await run(ctx.root, ["ls-tree", "-r", "--name-only", commit])).not.toMatch(/\.env|meelin/);
+  });
+  test("a snapshot leaves out Meelin's own files, packages and secrets when nothing is ignored", async () => {
+    const ctx = makeCtx({ "a.txt": "x\n" });
+    for (const f of [".meelin/brain.db", "node_modules/p/i.js", "pkg/node_modules/p/i.js", ".env", "pkg/.env.local", "pkg/ok.ts"]) { mkdirSync(join(ctx.root, f, ".."), { recursive: true }); writeFileSync(join(ctx.root, f), "1"); }
+    const commit = await snapshot(ctx.root, mkdtempSync(join(tmpdir(), "meelin-snap-")));
+    expect((await run(ctx.root, ["ls-tree", "-r", "--name-only", commit])).trim().split("\n")).toEqual(["a.txt", "pkg/ok.ts"]);
+  });
   test("a conflicting helper changes nothing; its patch is handed back", async () => {
     const ctx = makeCtx(FILES);
     converse((p, turn) => {

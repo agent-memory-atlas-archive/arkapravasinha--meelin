@@ -41,6 +41,8 @@ Both must pass. GitHub runs them again on Windows, macOS and Linux.
 - **Keep it to one thing.** Leave unrelated clean-ups out.
 - **Add a test** that fails without your change.
 - **Tests never call a real model.** Use the scripted one in `tests/helpers.ts`. No keys, no internet, and nothing that depends on the order of the test files.
+- **A new feature needs an integration test**, in `tests/integration.test.ts`: the real program, with a model server you script (`tests/world.ts`).
+- **Changed what agents do?** Try it with a real model too: `bun tests/live.ts <provider/model> [feature,feature]` runs every feature in projects of its own and judges the files, not the answer.
 - **Never run a destructive command in a test.** Test the rule that stops it as a plain function, like `dangerousCommand`.
 - **Update the README or `docs/`** when users will notice the change.
 - **Did an AI write it?** That is fine. Read it, run it and be able to explain it: you are the author.

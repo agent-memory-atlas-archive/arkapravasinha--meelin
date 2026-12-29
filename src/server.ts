@@ -31,6 +31,14 @@ import { configView, saveConfig, exportConfig, importPreview, setTrust } from ".
 import { COMMANDS } from "./commands";
 import { listJobs, createJob, getJob, updateJob, deleteJob, runJob, jobRuns, tickJobs, releaseStuckJobs, toCron, describeCron, nextRun, JOB_TEMPLATES } from "./jobs";
 import { learningReport } from "./learning";
+import { attach, findFiles } from "./attach";
+import { listChats, loadChat } from "./chats";
+import { readPicture } from "./picture";
+import { undo } from "./checkpoint";
+import * as runs from "./live-runs";
+import { listLoops } from "./loop";
+import { approveSpec, getSpec, listSpecs, saveSpec, specProblems } from "./spec";
+import { spendRows, spentToday } from "./spend";
 
 const WEB = join(import.meta.dir, "..", "web", "index.html");
 
@@ -71,7 +79,7 @@ export function startServer(ctx: Ctx, opts: { port?: number; host?: string; work
     const watch = setInterval(() => { if (reloadIfChanged(c)) emit(openDb(c), "config.changed", { actor: "file", scope: "file", count: 1, downgrades: [] }); }, 2000);
     const workers = opts.workers !== false ? startWorkers(c) : null;
     const timers: Timer[] = opts.background !== false ? startBackground(c) : [];
-    running.set(key, () => { clearInterval(watch); workers?.stop(); timers.forEach(clearInterval); stopNotify(); });
+    running.set(key, () => { clearInterval(watch); workers?.stop(); timers.forEach(clearInterval); runs.stopAll(c); stopNotify(); });
   };
   const scan = () => {
     if (!set) return startWs(ctx);
@@ -172,23 +180,40 @@ function sse(ctx: Ctx, filter?: (type: string, data: any) => boolean) {
   return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
 }
 
+/** An AG-UI user message is a string, or parts of text and pictures. */
+function userContent(c: any): { text: string; images: string[] } {
+  if (typeof c === "string") return { text: c, images: [] };
+  if (!Array.isArray(c)) return { text: JSON.stringify(c ?? ""), images: [] };
+  const images = c.map((p) => (p?.type === "binary" && /^image\//.test(p.mimeType ?? "") ? p.data : p?.type === "image" && p.source?.type === "data" ? p.source.value : null)).filter((d): d is string => typeof d === "string");
+  if (images.length > 6) throw new Error("at most 6 pictures per message");
+  if (images.some((d) => d.length > 6_700_000)) throw new Error("a picture may have at most 5 MB");
+  if (images.some((d) => !/^(\/9j\/|R0lG|UklG|iVBORw0KGgo)/.test(d))) throw new Error("pictures must be PNG, JPEG, GIF or WebP");
+  return { text: c.filter((p) => p?.type === "text").map((p) => String(p.text ?? "")).join("\n"), images };
+}
+
 /** AG-UI: POST RunAgentInput → SSE stream of AG-UI events. */
 async function agui(ctx: Ctx, req: Request) {
   const input: any = await req.json();
   const msgs: Msg[] = (input.messages ?? []).flatMap((m: any): Msg[] => {
-    if (m.role === "user") return [{ role: "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }];
+    if (m.role === "user") return [{ role: "user", content: userContent(m.content).text }];
     if (m.role === "assistant")
       return [{ role: "assistant", content: m.content ?? "", tool_calls: (m.toolCalls ?? []).map((c: any) => ({ id: c.id, name: c.function?.name, args: safe(c.function?.arguments) })) }];
     if (m.role === "tool") return [{ role: "tool", tool_call_id: m.toolCallId, content: String(m.content ?? "") }];
     return [];
   });
   const lastUser = [...msgs].reverse().find((m) => m.role === "user");
+  const opts = input.forwardedProps ?? {}, last = [...(input.messages ?? [])].reverse().find((m: any) => m.role === "user");
+  // Our own dashboard lets Meelin keep the conversation, tool results included. Other clients send all of it each time.
+  const saved = opts.saved === true && !!input.threadId;
+  const got = attach(ctx, lastUser?.content ?? ""), images = [...userContent(last?.content ?? "").images, ...got.images];
+  const kept = saved ? listChats(ctx, 1000).some((c) => c.thread === input.threadId) ? loadChat(ctx, input.threadId).messages : [] : msgs.at(-1) === lastUser ? msgs.slice(0, -1) : msgs;
+  const me = input.threadId ? runs.begin(ctx, String(input.threadId), "chat") : null;
   const clientTools: ToolSpec[] = (input.tools ?? []).map((t: any) => ({ name: t.name, description: t.description ?? "", parameters: t.parameters ?? { type: "object", properties: {} } }));
   const ctxText = (input.context ?? []).map((c: any) => `${c.description}: ${typeof c.value === "string" ? c.value : JSON.stringify(c.value)}`).join("\n");
   const enc = new TextEncoder();
   let controller!: ReadableStreamDefaultController;
   const stream = new ReadableStream({ start(c) { controller = c; } });
-  const abort = new AbortController();
+  const abort = me?.stop ?? new AbortController();
   req.signal.addEventListener("abort", () => abort.abort());
   const out = (e: any) => { try { controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`)); } catch {} };
   (async () => {
@@ -196,8 +221,11 @@ async function agui(ctx: Ctx, req: Request) {
     controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "STATE_SNAPSHOT", snapshot: { approvalsPending: listApprovals(ctx, "pending").length, tasks: tasks.listTasks(ctx).length } })}\n\n`));
     await runAgent(ctx, {
       role: input.forwardedProps?.role ?? "default",
-      prompt: lastUser?.content ?? "",
-      history: msgs,
+      prompt: got.prompt,
+      images,
+      history: kept,
+      plan: opts.plan === true,
+      inbox: me?.inbox,
       clientTools,
       threadId: input.threadId,
       runId: input.runId,
@@ -210,7 +238,7 @@ async function agui(ctx: Ctx, req: Request) {
   })()
     // Failures before the run starts (e.g. an unknown provider) must still end the stream, or the client waits forever.
     .catch((e) => out({ type: "RUN_ERROR", message: String(e?.message ?? e), timestamp: Date.now() }))
-    .finally(() => { try { controller.close(); } catch {} });
+    .finally(() => { if (me) runs.end(ctx, String(input.threadId), me); try { controller.close(); } catch {} });
   return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 }
 
@@ -238,11 +266,46 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
   if (/^\/api\/tasks\/\d+\/diff$/.test(p)) return json({ diff: await taskDiff(ctx, id(/tasks\/(\d+)/)) });
   if (/^\/api\/tasks\/\d+\/merge$/.test(p) && m === "POST") return json({ out: await mergeTask(ctx, id(/tasks\/(\d+)/)) });
 
+  // Chats: stop, speak to a working agent, go on with an old one, take changes back
+  if (p === "/api/chat/stop" && m === "POST") return json({ ok: runs.stop(ctx, String(((await body()) as any).threadId)) });
+  if (p === "/api/chat/steer" && m === "POST") { const b: any = await body(); return json({ ok: runs.steer(ctx, String(b.threadId), String(b.text ?? "")) }); }
+  if (p === "/api/chats") return json(listChats(ctx, 60));
+  if (p.startsWith("/api/chats/")) {
+    const c = loadChat(ctx, decodeURIComponent(p.slice(11)));
+    return json({ ...c, busy: !!runs.running(ctx, c.thread), messages: c.messages.filter((x) => (x.role === "user" || x.role === "assistant") && (x.content || (x as any).tool_calls?.length)).map((x: any) => ({ role: x.role, content: x.content, pictures: x.pictures, tools: (x.tool_calls ?? []).map((t: any) => ({ name: t.name, args: JSON.stringify(t.args) })) })) });
+  }
+  if (/^\/api\/checkpoints\/\d+\/(undo|redo)$/.test(p) && m === "POST") { const r = await undo(ctx, { id: id(/checkpoints\/(\d+)/), redo: p.endsWith("redo") }); return json({ files: r.files }); }
+  if (p.startsWith("/api/pictures/")) {
+    const name = p.slice(14), b = readPicture(ctx, name);
+    return b ? new Response(new Uint8Array(b), { headers: { "content-type": `image/${name.split(".")[1]}`, "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } }) : json({ error: "not found" }, 404);
+  }
+  if (p === "/api/files") return json(findFiles(ctx, url.searchParams.get("q") ?? ""));
+  if (p === "/api/spend") return json({ today: spentToday(ctx), limits: { perDay: ctx.config.spend.perDay ?? null, perRun: ctx.config.spend.perRun ?? null }, rows: spendRows(ctx, 30) });
+
+  // Loops
+  if (p === "/api/loops" && m === "GET") return json(listLoops(ctx).map((l) => ({ ...l, rounds: JSON.parse(l.rounds), mine: !!runs.running(ctx, `loop:${l.id}`) })));
+  if (p === "/api/loops" && m === "POST") return json({ id: runs.startLoop(ctx, (await body()) as any) });
+  if (/^\/api\/loops\/\d+\/stop$/.test(p) && m === "POST") return json({ ok: runs.stop(ctx, `loop:${id(/loops\/(\d+)/)}`) });
+
+  // Specs. Only a person has the token, so an approval through here is a person's approval.
+  const specOut = (s: ReturnType<typeof getSpec>) => ({ ...s, problems: specProblems(s.text), busy: runs.running(ctx, `spec:${s.name}`)?.what ?? null, step: runs.running(ctx, `spec:${s.name}`)?.step ?? null });
+  if (p === "/api/specs" && m === "GET") return json(listSpecs(ctx).map(specOut));
+  if (p === "/api/specs" && m === "POST") { const b: any = await body(); if (!String(b.idea ?? "").trim()) throw new Error("say what you want to build"); return json({ name: runs.startSpec(ctx, "new", b.name ?? "", String(b.idea)) }); }
+  const spec = p.match(/^\/api\/specs\/([a-z0-9-]+)(?:\/(approve|plan|build|check|stop))?$/);
+  if (spec) {
+    const [, name, op] = spec;
+    if (m === "GET" && !op) return json(specOut(getSpec(ctx, name)));
+    if (m === "PUT" && !op) { if (runs.running(ctx, `spec:${name}`)) throw new Error("it is being worked on; stop that first"); return json(specOut(saveSpec(ctx, name, ((await body()) as any).text))); }
+    if (m === "POST" && op === "approve") return json(specOut(approveSpec(ctx, name)));
+    if (m === "POST" && op === "stop") return json({ ok: runs.stop(ctx, `spec:${name}`) });
+    if (m === "POST" && op) { const s = getSpec(ctx, name); if (op === "build" && !s.approved) throw new Error("approve the spec first"); return json({ name: runs.startSpec(ctx, op as any, name) }); }
+  }
+
   // Sessions & traces
   if (p === "/api/sessions") return json(openDb(ctx).query("SELECT id, task_id, role, model, status, prompt, tokens_in, tokens_out, started_at, ended_at FROM sessions ORDER BY id DESC LIMIT 200").all());
   if (/^\/api\/sessions\/\d+$/.test(p)) {
     const sid = id(/(\d+)$/);
-    return json({ messages: openDb(ctx).query("SELECT role, content, created_at FROM messages WHERE session_id=? ORDER BY id").all(sid), trace: sessionTrace(ctx, sid) });
+    return json({ messages: openDb(ctx).query("SELECT role, content, created_at FROM messages WHERE session_id=? AND role!='compact' ORDER BY id").all(sid), trace: sessionTrace(ctx, sid) });
   }
   if (/^\/api\/sessions\/\d+\/otlp$/.test(p)) return json(toOtlp(ctx, id(/sessions\/(\d+)/)));
   if (p === "/api/trajectory") return json(trajectoryStats(ctx));

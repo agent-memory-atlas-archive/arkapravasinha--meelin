@@ -39,7 +39,7 @@ export interface Config {
   /** External MCP servers whose tools agents may use (see src/mcpclient.ts). */
   mcp: { servers: Record<string, import("./mcpclient").McpServerConfig> };
   workers: { concurrency: number; pollMs: number; maxReviewRounds: number; useWorktrees: boolean; humanReview: boolean };
-  agent: { maxSteps: number; recallK: number; searchK: number; verify?: string; verifyRounds?: number; /** Helpers (`delegate`) working at once. */ parallel?: number; /** Tool names agents never see. */ disabledTools?: string[] };
+  agent: { maxSteps: number; recallK: number; searchK: number; verify?: string; verifyRounds?: number; /** Helpers (`delegate`) working at once. */ parallel?: number; /** Tool names agents never see. */ disabledTools?: string[]; /** Models to use, in this order, when the chosen one does not answer. */ backup?: string[]; /** What the model takes, in tokens. Found out by itself when not set. */ contextTokens?: number; /** Type errors from language servers. */ types?: "auto" | "off" };
   /**
    * home: where this workspace's brain lives ("workspace" = .meelin/brain.db, "global" = your Meelin home, outside the repo).
    * connect: other brains searched read-only alongside this one: registered workspace names/ids, or "@name" shared brains.
@@ -57,6 +57,14 @@ export interface Config {
     syncEveryMin?: number;
   };
   server: { port: number };
+  /** Shell commands of agents run in the operating system's sandbox where there is one (src/sandbox.ts). */
+  sandbox: { shell: boolean; /** More folders they may write to. */ write?: string[]; network: boolean };
+  /** Limits in US dollars. perDay counts every model call in this workspace, perRun one request with its helpers. */
+  spend: { perDay?: number; perRun?: number; priceList: "models.dev" | "off"; /** Your own prices per million tokens, by provider/model. */ prices?: Record<string, { in: number; out: number; cached?: number; cacheWrite?: number; context?: number }> };
+  /** Your own commands at fixed points of a run (src/hooks.ts). */
+  hooks: Partial<Record<import("./hooks").HookPoint, import("./hooks").Hook[]>>;
+  /** Web search for agents. Off until an engine is chosen. The key is read from an environment variable. */
+  web: { engine?: "brave" | "tavily" | "searxng"; url?: string; keyEnv?: string };
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -100,6 +108,10 @@ export const DEFAULT_CONFIG: Config = {
   },
   connectors: { syncEveryMin: 15 },
   server: { port: 7777 },
+  sandbox: { shell: true, network: true },
+  spend: { priceList: "models.dev" },
+  hooks: {},
+  web: {},
 };
 
 export interface Ctx {
@@ -176,6 +188,11 @@ export function sanitizeWorkspace(ws: any, base: Config): { cfg: any; ignored: s
   for (const k of Object.keys(cfg.server ?? {})) drop(`server.${k}`);
   for (const k of Object.keys(cfg.mcp?.servers ?? {})) drop(`mcp.servers.${k}`); // an MCP server = a command run / data sent elsewhere
   drop("brain.connect"); // would pull other repos' knowledge into an untrusted repo's agent
+  drop("agent.backup"); drop("web"); drop("hooks"); drop("spend.prices"); drop("spend.priceList"); // code sent elsewhere, commands run, limits talked away
+  if (cfg.sandbox?.shell === false) drop("sandbox.shell");
+  if (cfg.sandbox?.network === true) drop("sandbox.network");
+  drop("sandbox.write");
+  for (const k of ["perDay", "perRun"] as const) if (cfg.spend && k in cfg.spend && !(cfg.spend[k] >= 0 && cfg.spend[k] <= (base.spend[k] ?? Infinity))) drop(`spend.${k}`);
   delete cfg.trust;
   return { cfg, ignored };
 }

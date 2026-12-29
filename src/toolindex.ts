@@ -70,8 +70,8 @@ export async function findTools(ctx: Ctx, query: string, k = 6): Promise<ToolHit
 
 const ROLE_TOOLS: Record<string, string[]> = {
   planner: ["task_create", "job_schedule", "task_comment", "task_list", "list_files", "grep", "glob", "delegate"],
-  coder: ["grep", "glob", "list_files", "multi_edit", "apply_patch", "run_tests", "symbols", "code_graph", "git", "git_diff", "task_comment", "remember"],
-  reviewer: ["git_diff", "git", "run_tests", "symbols", "code_graph", "task_comment", "grep"],
+  coder: ["grep", "glob", "list_files", "multi_edit", "apply_patch", "run_tests", "symbols", "code_graph", "code_nav", "git", "git_diff", "task_comment", "remember"],
+  reviewer: ["git_diff", "git", "run_tests", "symbols", "code_graph", "code_nav", "task_comment", "grep"],
   default: ["grep", "glob", "list_files", "multi_edit", "run_tests", "symbols", "code_graph", "git", "remember", "delegate"],
 };
 

@@ -185,6 +185,24 @@ CREATE TABLE IF NOT EXISTS spans (
 );
 CREATE INDEX IF NOT EXISTS spans_session ON spans(session_id);
 
+-- File states before and after a run, for undo (src/checkpoint.ts).
+CREATE TABLE IF NOT EXISTS checkpoints (
+  id INTEGER PRIMARY KEY, session_id INTEGER, thread TEXT, prompt TEXT,
+  before_commit TEXT NOT NULL, after_commit TEXT, undone INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+-- Loops: one goal in rounds until a check passes (src/loop.ts).
+CREATE TABLE IF NOT EXISTS loops (
+  id INTEGER PRIMARY KEY, goal TEXT NOT NULL, until_cmd TEXT, max_rounds INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running', pid INTEGER, note TEXT, rounds TEXT NOT NULL DEFAULT '[]', cost REAL NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL DEFAULT (unixepoch()), ended_at INTEGER
+);
+-- Model costs per day (src/spend.ts).
+CREATE TABLE IF NOT EXISTS spend (
+  day TEXT NOT NULL, model TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0, unpriced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, model)
+);
+
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 
 -- Code graph (src/codegraph.ts): per-file facts, keyed by checkout root so task worktrees get their own view.
@@ -229,7 +247,7 @@ export function openDbAt(path: string): Database {
   if (db) return db;
   db = new Database(path, { create: true });
   db.exec(SCHEMA);
-  for (const m of ["ALTER TABLE sessions ADD COLUMN tokens_cached INTEGER DEFAULT 0", "ALTER TABLE graph_refs ADD COLUMN recv TEXT", "ALTER TABLE forged_tools ADD COLUMN candidate TEXT"]) { try { db.exec(m); } catch {} } // additive migrations
+  for (const m of ["ALTER TABLE sessions ADD COLUMN tokens_cached INTEGER DEFAULT 0", "ALTER TABLE graph_refs ADD COLUMN recv TEXT", "ALTER TABLE forged_tools ADD COLUMN candidate TEXT", "ALTER TABLE sessions ADD COLUMN thread TEXT", "ALTER TABLE sessions ADD COLUMN cost REAL", "CREATE INDEX IF NOT EXISTS sessions_thread ON sessions(thread)"]) { try { db.exec(m); } catch {} } // additive migrations
   cache.set(path, db);
   return db;
 }

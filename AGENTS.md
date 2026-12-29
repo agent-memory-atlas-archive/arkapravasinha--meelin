@@ -6,6 +6,8 @@
 - Safety invariants (do not weaken): permissions engine (`src/approvals.ts`), forge gate + OS sandbox (`src/forge.ts`), secret scrubbing/redaction, read-only UI SQL, token-auth + origin check on the server.
 - All agent events are AG-UI events (`src/agent.ts`). New features emit through `emit()` so dashboard, notifications and traces see them.
 - Must work on Windows: paths through `src/platform.ts`, no `sh`, `rm`, `cp` or `mkdir` commands in our own code.
-- Layout: providers/presets · indexer/search · brain (memory graph) · tools/toolindex · forge · agent/trace · tasks/orchestrator · subagents · agentsmd · connectors · study/evolve/uiadvisor · server/web · mcp · cli (terminal chat: slash/live/banner, streamed replies: stream) · eval.
+- Layout: providers/presets · indexer/search · brain (memory graph) · tools/toolindex · forge · agent/trace (context: long chats; checkpoint: undo; hooks; prices/spend; sandbox) · loop/spec · lsp · pr · websearch · attach/clipboard/picture · acp (editors) · live-runs (work started in the dashboard) · tasks/orchestrator · subagents · agentsmd · connectors · study/evolve/uiadvisor · server/web · mcp · cli (terminal chat: slash/live/banner, streamed replies: stream) · eval.
 - Releases are automatic on push to `main`; the commit message decides the version (`feat:`, `fix:`, `docs:` …), see docs/RELEASING.md. Never edit the version by hand.
+- Terminal first: every feature works in the terminal chat (`src/slash.ts`), then in the dashboard. `tests/slash.test.ts` fails when a command or a dashboard page has no counterpart there.
+- Every feature has an integration test: the real program with a scripted model server (`tests/world.ts`, `tests/integration.test.ts`).
 - Evals: `meelin eval --repeat 2` scored by docs/RUBRIC.md; regressions in score or safety block a release.

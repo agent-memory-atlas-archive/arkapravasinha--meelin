@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DEFAULT_CONFIG, computeConfig, reloadCtx, globalDir, trustWorkspace, type Config, type Ctx, type Role } from "./config";
 import { openDb, emit, kvGet, kvSet } from "./db";
 import { PRESETS } from "./presets";
+import { HOOK_POINTS } from "./hooks";
 
 export type Scope = "global" | "workspace";
 
@@ -30,7 +31,7 @@ export function scopeEffective(ctx: Ctx, scope: Scope): Config {
   return scope === "global" ? computeConfig(ctx.root, l?.global ?? {}, {}).globalEffective : ctx.config;
 }
 
-const EDITABLE: (keyof Config)[] = ["providers", "models", "approval", "permissions", "notifications", "workers", "agent", "brain", "agentsMd", "forge", "index", "connectors", "server", "ui", "study", "computer", "mcp"];
+const EDITABLE: (keyof Config)[] = ["providers", "models", "approval", "permissions", "notifications", "workers", "agent", "brain", "agentsMd", "forge", "index", "connectors", "server", "ui", "study", "computer", "mcp", "sandbox", "spend", "hooks", "web"];
 export const ROLES: Role[] = ["default", "planner", "coder", "reviewer", "reflector", "embedder"];
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
@@ -66,6 +67,19 @@ export function validateConfig(c: any): string[] {
   num(c.agentsMd?.minFiles, 1, 1000, "agentsMd.minFiles");
   if (c.agentsMd?.mode != null && !["auto", "review", "off"].includes(c.agentsMd.mode)) e.push("agentsMd.mode must be auto | review | off");
   num(c.server?.port, 1, 65535, "server.port");
+  num(c.agent?.contextTokens, 2000, 10_000_000, "agent.contextTokens");
+  if (c.agent?.backup && (!Array.isArray(c.agent.backup) || c.agent.backup.some((m: any) => typeof m !== "string" || !m.includes("/")))) e.push("agent.backup must be a list of provider/model");
+  for (const k of ["perDay", "perRun"]) num(c.spend?.[k], 0, 1e6, `spend.${k}`);
+  if (c.spend?.priceList && !["models.dev", "off"].includes(c.spend.priceList)) e.push("spend.priceList must be models.dev | off");
+  for (const [ref, p] of Object.entries<any>(c.spend?.prices ?? {})) if (!Number.isFinite(p?.in) || !Number.isFinite(p?.out)) e.push(`spend.prices["${ref}"] needs in and out: dollars per million tokens`);
+  for (const [at, list] of Object.entries<any>(c.hooks ?? {})) {
+    if (!HOOK_POINTS.includes(at as any)) e.push(`hooks.${at}: unknown point (use ${HOOK_POINTS.join(", ")})`);
+    else if (!Array.isArray(list) || list.some((h: any) => typeof h?.run !== "string" || !h.run.trim())) e.push(`hooks.${at} must be a list of { run, match? }`);
+  }
+  if (c.web?.engine && !["brave", "tavily", "searxng"].includes(c.web.engine)) e.push("web.engine must be brave | tavily | searxng");
+  if (c.web?.keyEnv && !ENV_NAME.test(c.web.keyEnv)) e.push("web.keyEnv must be an env var NAME, not a key");
+  if (c.web?.url && !/^https?:\/\//.test(c.web.url)) e.push("web.url must be an http(s) URL");
+  if (c.sandbox?.write && !Array.isArray(c.sandbox.write)) e.push("sandbox.write must be a list of folders");
   if (c.connectors?.jira) for (const k of ["emailEnv", "tokenEnv"]) if (c.connectors.jira[k] && !ENV_NAME.test(c.connectors.jira[k])) e.push(`connectors.jira.${k} must be an env var NAME`);
   const json = JSON.stringify(c);
   if (/(sk-[A-Za-z0-9]{20,}|sk-ant-|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xox[bp]-)/.test(json)) e.push("config appears to contain a credential — remove it and use env vars");
@@ -87,6 +101,11 @@ export function securityDowngrades(oldC: Config, newC: Config): string[] {
     const wasTarget = was ? (was.transport === "stdio" ? [was.command, ...(was.args ?? [])].join(" ") : was.url) : null;
     if (sv.enabled !== false && (!was || wasTarget !== target || was.enabled === false)) out.push(`MCP server "${n}" can be used by agents (${sv.transport}: ${String(target).slice(0, 80)})`);
   }
+  if (oldC.sandbox.shell && !newC.sandbox.shell) out.push("shell commands run without the OS sandbox");
+  if (!oldC.sandbox.network && newC.sandbox.network) out.push("shell commands may use the network");
+  for (const d of newC.sandbox.write ?? []) if (!oldC.sandbox.write?.includes(d)) out.push(`shell commands may write to ${d}`);
+  for (const k of ["perDay", "perRun"] as const) if (oldC.spend[k] != null && (newC.spend[k] ?? Infinity) > oldC.spend[k]!) out.push(`spending limit ${k} ${oldC.spend[k]} → ${newC.spend[k] ?? "none"}`);
+  for (const at of HOOK_POINTS) for (const h of newC.hooks[at] ?? []) if (!oldC.hooks[at]?.some((o) => o.run === h.run)) out.push(`hook ${at} runs: ${h.run.slice(0, 80)}`);
   if (oldC.forge.sandbox && !newC.forge.sandbox) out.push("disabled the forge OS sandbox");
   if (oldC.forge.keepIn !== "global" && newC.forge.keepIn === "global") out.push("tools you approve become available in every workspace");
   if (!oldC.forge.autoApproveReadonly && newC.forge.autoApproveReadonly) out.push("auto-approve read-only forged tools");

@@ -4,6 +4,7 @@ import { WINDOWS, aliasName, gitBash, grepPath, killTree, relPath, slashed } fro
 import type { Ctx } from "./config";
 import { openDb, emit } from "./db";
 import type { ToolSpec } from "./providers";
+import { looksBlocked, shellSandboxArgv, shellSandboxed } from "./sandbox";
 import { search, formatHits, terms } from "./search";
 import { recall, remember, formatMemories, searchBrains, MEMORY_KINDS } from "./brain";
 
@@ -23,6 +24,14 @@ export interface ToolEnv {
   signal?: AbortSignal;        // stops helpers together with the agent that started them
   send?: (e: { type: string; [k: string]: any }) => void; // progress into this agent's event stream
   ask?: (question: string) => Promise<boolean>;
+  /** What this request has cost so far, helpers included. */
+  purse?: { cost: number };
+  /** A person has seen this very command and allowed it: it runs without the sandbox. */
+  outside?: boolean;
+  thread?: string;
+  prompt?: string;
+  /** Files as they were before the first change of this run (src/checkpoint.ts). */
+  checkpoint?: Promise<number | null>;
   /** path → "mtime:start-end" of reads already in the transcript (dedupes unchanged re-reads). */
   readCache?: Map<string, string>;
 }
@@ -92,8 +101,8 @@ export function shellArgv(cmd: string): string[] {
   return [Bun.which("pwsh") ?? "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd];
 }
 
-export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}, signal?: AbortSignal) {
-  const proc = Bun.spawn(shellArgv(cmd), { cwd, env: { ...scrubbedEnv(), ...extraEnv }, stdout: "pipe", stderr: "pipe" });
+export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}, signal?: AbortSignal, sandbox?: Ctx) {
+  const proc = Bun.spawn(sandbox ? shellSandboxArgv(sandbox, shellArgv(cmd), cwd) : shellArgv(cmd), { cwd, env: { ...scrubbedEnv(), ...extraEnv }, stdout: "pipe", stderr: "pipe" });
   const text = ["", ""], readers = [proc.stdout, proc.stderr].map((s) => s.getReader());
   const reading = Promise.all(readers.map(async (r, i) => {
     const dec = new TextDecoder();
@@ -217,14 +226,15 @@ export const BUILTIN: Tool[] = [
     core: true, caps: ["exec"],
     spec: {
       name: "bash",
-      description: "Run a shell command in the workspace (tests, builds, git, package managers). Secrets are removed from env. Timeout default 120s.",
-      parameters: obj({ command: { type: "string" }, timeout_s: { type: "integer" } }, ["command"]),
+      description: "Run a shell command in the workspace (tests, builds, git, package managers). Secrets are removed from env. Timeout default 120s. Commands run in a sandbox that can write only to the project, temporary folders and package caches.",
+      parameters: obj({ command: { type: "string" }, timeout_s: { type: "integer" }, outside: { type: "boolean", description: "Run without the sandbox. Only after the sandbox blocked something the task needs: the human is asked first." } }, ["command"]),
     },
     async run(a, env) {
       const bad = dangerousCommand(a.command);
       if (bad) throw new Error(`Refused dangerous command (matches ${bad}). Ask the human to run it.`);
-      const r = await runShell(a.command, env.cwd, Math.min(600, a.timeout_s ?? 120) * 1000, {}, env.signal);
-      return cap(`exit ${r.code}\n${r.out}${r.err ? `\n[stderr]\n${r.err}` : ""}`);
+      const r = await runShell(a.command, env.cwd, Math.min(600, a.timeout_s ?? 120) * 1000, {}, env.signal, env.outside ? undefined : env.ctx);
+      const blocked = r.code !== 0 && !env.outside && shellSandboxed(env.ctx) && looksBlocked(r.out + r.err);
+      return (blocked ? "[The sandbox may have blocked this: commands can write only to the project, temporary folders and package caches, and cannot read keys and logins. If the task needs it, run it again with outside: true; the human is asked first.]\n" : "") + cap(`exit ${r.code}\n${r.out}${r.err ? `\n[stderr]\n${r.err}` : ""}`);
     },
   },
   {
@@ -555,6 +565,7 @@ export async function allTools(ctx: Ctx): Promise<Map<string, Tool>> {
     const { computerTools } = await import("./computer");
     for (const t of computerTools(ctx.config.computer.allowApps)) m.set(t.spec.name, t);
   }
+  if (!(await import("./websearch")).webEngine(ctx)) m.delete("web_search");
   for (const n of ctx.config.agent.disabledTools ?? []) m.delete(n);
   return m;
 }

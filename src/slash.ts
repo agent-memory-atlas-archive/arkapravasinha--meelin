@@ -17,6 +17,20 @@ export const SLASH: Slash[] = [
   { name: "model", args: "[provider/model]", desc: "Show or switch the model of this chat" },
   { name: "role", args: "<role>", desc: "Switch the role of this chat" },
   { name: "clear", desc: "Start a new conversation" },
+  { name: "plan", args: "<task>", desc: "See a plan first, then decide" },
+  { name: "undo", desc: "Take back the file changes of the last message" },
+  { name: "redo", desc: "Bring them back" },
+  { name: "chats", desc: "Saved conversations" },
+  { name: "resume", args: "[number]", desc: "Go on with a saved conversation" },
+  { name: "compact", desc: "Shorten this conversation to a summary" },
+  { name: "paste", desc: "Add the picture on the clipboard (or press Ctrl-V)" },
+  { name: "picture", desc: "Open the last picture of this chat in full size" },
+  { name: "loop", args: "<goal> --until <command>", desc: "Work in rounds until a check passes", cli: ["loop"], bare: ["ls"] },
+  { name: "spec", args: "[new|approve|build|check]", desc: "Write a spec, approve it, build it", cli: ["spec"], bare: ["ls"] },
+  { name: "pr", args: "[fix|checks|comments]", desc: "The pull request of this branch", cli: ["pr"], bare: ["view"] },
+  { name: "status", desc: "What needs you, and what is going on", cli: ["status"] },
+  { name: "cost", desc: "What the models cost", cli: ["cost"] },
+  { name: "hooks", desc: "Your own commands before and after actions", cli: ["hooks"], bare: ["ls"] },
   { name: "doctor", desc: "Check runtime, models, sandbox, git and connectors", cli: ["doctor"] },
   { name: "settings", args: "[get|set <key> <value>]", desc: "Show or change settings", cli: ["config"] },
   { name: "setup", desc: "Connect a model, step by step", cli: ["setup"] },
@@ -24,14 +38,20 @@ export const SLASH: Slash[] = [
   { name: "providers", desc: "List providers, or add and test one", cli: ["providers"] },
   { name: "use", args: "<provider/model>", desc: "Switch the model for good", cli: ["use"] },
   { name: "tasks", desc: "List the cards on the board", cli: ["task"], bare: ["ls"] },
+  { name: "work", desc: "Let agents work through the cards in To do", cli: ["work"] },
   { name: "approvals", desc: "Actions that wait for you", cli: ["approvals"] },
   { name: "approve", args: "<id> [note]", desc: "Allow a waiting action", cli: ["approve"] },
   { name: "deny", args: "<id> [note]", desc: "Refuse a waiting action", cli: ["deny"] },
   { name: "jobs", desc: "Recurring jobs", cli: ["jobs"] },
   { name: "search", args: "<words>", desc: "Search code and knowledge", cli: ["search"] },
+  { name: "graph", args: "<callers|callees|impact|deps|defs|unused> <name>", desc: "Who uses this code", cli: ["graph"] },
   { name: "recall", args: "<words>", desc: "Search what Meelin remembers", cli: ["recall"] },
   { name: "memory", desc: "List or add memories", cli: ["memory"], bare: ["ls"] },
   { name: "learn", desc: "What Meelin has learned, and from where", cli: ["learn"] },
+  { name: "reflect", desc: "Learn from the latest sessions now", cli: ["reflect"] },
+  { name: "evolve", desc: "Improve prompts and tools from past sessions", cli: ["evolve"] },
+  { name: "tune", args: "[show|reset]", desc: "What Meelin has tuned about itself", cli: ["tune"] },
+  { name: "trace", args: "[session]", desc: "What an agent did, step by step", cli: ["trace"] },
   { name: "study", desc: "Study the next part of the project", cli: ["study"] },
   { name: "index", desc: "Index changed files", cli: ["index"] },
   { name: "tools", desc: "Self-made tools: list, show, approve, keep", cli: ["forge"], bare: ["ls"] },
@@ -39,11 +59,16 @@ export const SLASH: Slash[] = [
   { name: "agents", desc: "Is AGENTS.md up to date?", cli: ["agents"] },
   { name: "mcp", args: "[list|add|test|login]", desc: "MCP servers", cli: ["mcp"], bare: ["list"] },
   { name: "brain", desc: "Where the brain lives and what is connected", cli: ["brain"] },
+  { name: "workspace", args: "[list|add|rm]", desc: "The projects Meelin knows", cli: ["workspace"] },
+  { name: "sync", args: "[jira|email|meetings]", desc: "Fetch from connected services", cli: ["sync"] },
+  { name: "trust", args: "[off]", desc: "Let this project's own settings and hooks apply", cli: ["trust"] },
+  { name: "notify", desc: "Send a test notification", cli: ["notify", "test"] },
+  { name: "dashboard", desc: "Open the dashboard in the browser (Ctrl-C closes it)", cli: ["serve"] },
   { name: "update", desc: "Get the newest version", cli: ["update"] },
   { name: "exit", desc: "Leave the chat" },
 ];
 
-const ALIAS: Record<string, string> = { config: "settings", quit: "exit", forge: "tools", task: "tasks", commands: "help", "?": "help", new: "clear" };
+const ALIAS: Record<string, string> = { config: "settings", quit: "exit", forge: "tools", task: "tasks", commands: "help", overview: "status", sessions: "trace", serve: "dashboard", "?": "help", new: "clear" };
 
 /** Split a command line on spaces, keeping "quoted parts" together. */
 export const words = (s: string) => [...s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
@@ -77,7 +102,7 @@ export const slashLine = (s: Slash) => `/${s.name}${s.args ? ` ${s.args}` : ""}`
 
 export interface Option { value: string; desc?: string }
 /** What can follow a command. Asked anew on every key, so it must be quick. */
-export interface Sources { models(): string[]; roles(): string[]; providers(): string[]; settings(): Option[]; tools(): Option[]; skills(): Option[]; approvals(): Option[]; mcp(): string[] }
+export interface Sources { models(): string[]; roles(): string[]; providers(): string[]; settings(): Option[]; tools(): Option[]; skills(): Option[]; approvals(): Option[]; mcp(): string[]; specs?(): string[]; chats?(): Option[]; files?(q: string): string[]; /** Ctrl-V: text to put in for the picture on the clipboard. */ paste?(): string | null }
 
 const list = (...v: string[]): Option[] => v.map((value) => ({ value }));
 /** Options for the next word of `/name before…`. */
@@ -99,6 +124,11 @@ export function options(name: string, before: string[], from: Sources): Option[]
     case "memory": return n ? [] : list("ls", "add", "forget", "export", "global", "promote");
     case "jobs": return n ? [] : list("add", "run", "pause", "resume", "rm", "log", "explain");
     case "tasks": return n ? [] : list("ls", "add", "show", "move");
+    case "resume": return n ? [] : from.chats?.() ?? [];
+    case "spec": return n === 0 ? list("ls", "new", "show", "approve", "plan", "build", "check") : n === 1 && /^(show|approve|plan|build|check)$/.test(sub) ? list(...from.specs?.() ?? []) : [];
+    case "pr": return n ? [] : list("view", "checks", "comments", "fix");
+    case "hooks": return n ? [] : list("ls", "add", "rm");
+    case "loop": return n ? [] : list("ls", "show");
     case "agents": return n ? [] : list("init", "check", "update", "accept", "dismiss");
     case "brain": return n ? [] : list("connect", "search", "move", "new");
     case "mcp": return n === 0 ? list("list", "add", "import", "test", "login", "logout") : n === 1 && /^(test|login|logout)$/.test(sub) ? list(...from.mcp()) : [];
@@ -112,6 +142,12 @@ export interface Choices { kind: "command" | "argument"; items: Choice[] }
 /** What the list under the prompt offers for a line. */
 export function choices(line: string, from?: Sources): Choices {
   if (/^\/[\w?-]*$/.test(line)) return { kind: "command", items: matching(line).map((s) => ({ line: `/${s.name}${s.args ? " " : ""}`, label: slashLine(s), desc: s.desc, ready: !s.args?.startsWith("<") })) };
+  const at = line.match(/(^|\s)@([^\s"]*)$/);
+  if (at && from?.files) { // a file of the project, anywhere in a message
+    let found: string[] = []; try { found = from.files(at[2]); } catch {}
+    const head = line.slice(0, line.length - at[2].length - 1);
+    return { kind: "argument", items: found.filter((f) => f !== at[2]).map((f) => ({ line: `${head}@${/\s/.test(f) ? `"${f}"` : f} `, label: f, desc: "", ready: true })) };
+  }
   const m = line.match(/^\/([\w?-]+)\s+((?:\S+\s+)*)(\S*)$/);
   if (!m || !from) return { kind: "argument", items: [] };
   const name = ALIAS[m[1].toLowerCase()] ?? m[1].toLowerCase(), q = m[3].toLowerCase(), head = line.slice(0, line.length - m[3].length);
@@ -143,7 +179,7 @@ export function slashInput(stdin: NodeJS.ReadStream, out: NodeJS.WriteStream, lo
     const line: string = rl.line ?? "";
     if (line !== drawnFor) { at = 0; moved = false; drawnFor = line; }
     items = [];
-    if (quiet || rl.cursor !== line.length || !line.startsWith("/")) return;
+    if (quiet || rl.cursor !== line.length || !/^\/|(^|\s)@[^\s"]*$/.test(line)) return;
     ({ items, kind } = choices(line, from));
     if (!items.length) return;
     at = Math.min(at, items.length - 1);
@@ -176,6 +212,7 @@ export function slashInput(stdin: NodeJS.ReadStream, out: NodeJS.WriteStream, lo
         if (kind === "argument" || !c.ready) return draw(); // more may follow
       }
     }
+    if (key === "\x16" && from?.paste) { erase(); const t = from.paste(); rl.prompt(true); if (t) rl.write(t); return draw(); }
     // Lines from the history are looked through, not completed.
     quiet = up || down || (quiet && key === "\r");
     if (key.includes("\r") || key.includes("\n") || key === "\x03" || key === "\x04") { erase(); items = []; quiet = false; input.write(b); return; }

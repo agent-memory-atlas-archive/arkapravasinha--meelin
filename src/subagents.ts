@@ -65,10 +65,11 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 /* ------------------------------------------------------------------ isolated copies */
 
-/** Never copied to a helper and never taken back from one: harness state, secrets, installed packages. */
-const PATHS = [".", ":(exclude).meelin", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/node_modules"];
+/** Never copied to a helper and never taken back from one: harness state, secrets, installed packages. All with a wildcard: git refuses
+ *  to add anything when an excluded path without one is also in .gitignore. A folder needs the /** at its end. */
+const PATHS = [".", ":(exclude,glob)**/.meelin/**", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/node_modules/**"];
 
-async function git(cwd: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
+export async function git(cwd: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
   // Repository hooks must not run for our internal checkouts.
   const proc = Bun.spawn(["git", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd, env: { ...scrubbedEnv(), ...opts.env }, stdin: opts.input == null ? "ignore" : new Blob([opts.input]), stdout: "pipe", stderr: "pipe",
@@ -79,10 +80,12 @@ async function git(cwd: string, args: string[], opts: { env?: Record<string, str
 }
 
 /** Commit object holding the working files as they are now. Touches no branch, index or file of the user. */
-async function snapshot(cwd: string, tmp: string): Promise<string> {
+export async function snapshot(cwd: string, tmp: string): Promise<string> {
   const index = join(tmp, "index");
   const own = resolve(cwd, (await git(cwd, ["rev-parse", "--git-path", "index"])).trim());
-  if (existsSync(own)) cpSync(own, index); // keeps git's file stats: only changed files are hashed
+  // Keeps git's file stats, so only changed files are hashed. The time of the index itself matters too: git compares files
+  // that are as new as the index by content, and would miss a quick edit of the same length otherwise.
+  if (existsSync(own)) cpSync(own, index, { preserveTimestamps: true });
   const id = { GIT_AUTHOR_NAME: "meelin", GIT_AUTHOR_EMAIL: "meelin@localhost", GIT_COMMITTER_NAME: "meelin", GIT_COMMITTER_EMAIL: "meelin@localhost" };
   const env = { ...id, GIT_INDEX_FILE: index };
   await git(cwd, ["add", "-A", "--", ...PATHS], { env });
@@ -99,9 +102,16 @@ async function checkout(cwd: string, dir: string, commit: string) {
 
 async function takePatch(dir: string, commit: string): Promise<{ patch: string; files: string[] }> {
   await git(dir, ["add", "-A", "--", ...PATHS]);
-  const base = ["diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
-  const files = (await git(dir, [...base, "--name-only", "-z", commit])).split("\0").filter(Boolean);
-  return { files, patch: files.length ? await git(dir, [...base, "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", commit]) : "" };
+  return diffOf(dir, ["--cached", commit]);
+}
+
+/** What changed between two snapshots, as a patch `git apply` takes. */
+export const diffCommits = (cwd: string, from: string, to: string) => diffOf(cwd, [from, to]);
+
+async function diffOf(dir: string, what: string[]): Promise<{ patch: string; files: string[] }> {
+  const base = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
+  const files = (await git(dir, [...base, "--name-only", "-z", ...what])).split("\0").filter(Boolean);
+  return { files, patch: files.length ? await git(dir, [...base, "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", ...what]) : "" };
 }
 
 /* ------------------------------------------------------------------ run */
@@ -132,7 +142,7 @@ export async function runSubagents(env: ToolEnv, tasks: SubTask[]): Promise<stri
         if (t.write) await serial(gitKey, () => checkout(cwd, dir, base));
         progress(i, "running");
         const r = await runAgent(ctx, {
-          prompt: t.prompt, role: t.role, cwd: dir, taskId: env.taskId, depth: 1, readonly: !t.write, signal: env.signal,
+          prompt: t.prompt, role: t.role, cwd: dir, purse: env.purse, taskId: env.taskId, depth: 1, readonly: !t.write, signal: env.signal,
           maxSteps: t.write ? Math.min(30, ctx.config.agent.maxSteps) : 16,
           extraSystem: helperNote(i, tasks),
           ask: env.ask && ((q) => serial("ask", () => env.ask!(`[helper ${i + 1}: ${t.title}] ${q}`))),

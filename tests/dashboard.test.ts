@@ -24,6 +24,13 @@ describe("dashboard page", () => {
     expect(called.length).toBeGreaterThan(40);
     expect([...new Set(called)].filter((f) => !defined.has(f) && !["confirm"].includes(f))).toEqual([]);
   });
+  test("a slash command in the chat box is told apart from a message that starts with a path", () => {
+    const cmds = script.slice(script.indexOf("const CHAT_CMDS=["), script.indexOf("\nfunction lastChange")), one = script.split("\n").find((l) => l.startsWith("const cmdOf="))!;
+    const cmdOf = new Function(`const pageOf = () => {};\n${cmds}\n${one}\nreturn cmdOf`)();
+    expect(cmdOf("/plan fix the cart")).toMatchObject({ c: { n: "plan" }, rest: "fix the cart" });
+    expect(cmdOf("/UNDO")).toMatchObject({ c: { n: "undo" }, rest: "" });
+    for (const t of ["/etc/hosts is wrong", "/nope", "plan it", "a /plan"]) expect(cmdOf(t)).toBeNull();
+  });
   test("two live refreshes at once both happen, and one job asked for twice runs once", async () => {
     const line = script.split("\n").find((l) => /\bsoon=/.test(l))!;
     const soon = new Function(`${line.slice(0, line.indexOf("const live"))}; return soon`)();

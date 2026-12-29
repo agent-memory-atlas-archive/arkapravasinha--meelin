@@ -11,6 +11,8 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, platform } from "node:os";
 import { join } from "node:path";
+import { sandboxAvailable } from "./sandbox";
+export { sandboxAvailable };
 import type { Ctx } from "./config";
 import { openDb, emit, kvGet, kvSet } from "./db";
 import { globalCtx } from "./brain";
@@ -91,19 +93,6 @@ export function staticGate(p: ToolProposal): GateReport {
 }
 
 /* ------------------------------------------------------------------ OS sandbox */
-
-export function sandboxAvailable(): "macos" | "bwrap" | null {
-  if (platform() === "darwin" && existsSync("/usr/bin/sandbox-exec")) return "macos";
-  if (platform() === "linux" && bwrapWorks()) return "bwrap";
-  return null;
-}
-let bwrapOk: boolean | undefined;
-/** Installed is not enough: Ubuntu 24.04 and many containers do not let it create namespaces. */
-function bwrapWorks(): boolean {
-  if (bwrapOk !== undefined) return bwrapOk;
-  if (!Bun.which("bwrap")) return (bwrapOk = false);
-  return (bwrapOk = Bun.spawnSync(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0);
-}
 
 function sbString(s: string) { return JSON.stringify(s); }
 

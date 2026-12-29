@@ -454,7 +454,7 @@ export async function reflectSession(ctx: Ctx, sessionId: number, opts: { force?
   }).immediate();
   if (!claimed) return { memories: 0 };
   const s = claimed.row;
-  const msgs = db.query("SELECT role, content FROM messages WHERE session_id=? ORDER BY id").all(sessionId) as any[];
+  const msgs = db.query("SELECT role, content FROM messages WHERE session_id=? AND role!='compact' ORDER BY id").all(sessionId) as any[];
   const transcript = compressTranscript(msgs);
   const filesRead: string[] = JSON.parse(s.files_read || "[]");
   const filesWritten: string[] = JSON.parse(s.files_written || "[]");

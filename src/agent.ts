@@ -1,3 +1,4 @@
+import { savePicture } from "./picture";
 import { readdirSync } from "node:fs";
 /**
  * The agent loop. Emits AG-UI protocol events natively (RUN_STARTED, TEXT_MESSAGE_*, TOOL_CALL_*,
@@ -10,12 +11,17 @@ import type { Ctx, Role } from "./config";
 import { openDb, emit, emitLive, brainPath } from "./db";
 import { chat, resolveModel, type Msg, type ToolSpec, type ToolCall } from "./providers";
 import type { Delta } from "./stream";
-import { allTools, type ToolEnv } from "./tools";
+import { allTools, safePath, type ToolEnv } from "./tools";
 import { selectTools } from "./toolindex";
 import { recall, formatMemories } from "./brain";
 import { search } from "./search";
 import { decide, requestApproval, waitForDecision } from "./approvals";
 import { refreshGuides, rootInstructions, staleRefs } from "./agentsmd";
+import { beginCheckpoint, endCheckpoint } from "./checkpoint";
+import { contextWindow, summarize, tokens, tooLong, trim } from "./context";
+import { runHooks } from "./hooks";
+import { money } from "./prices";
+import { shellSandboxed } from "./sandbox";
 import { Tracer, LoopGuard, applyTuning } from "./trace";
 
 export type AgUiEvent = { type: string; [k: string]: any };
@@ -41,6 +47,16 @@ export interface RunOpts {
   signal?: AbortSignal;
   readonly?: boolean;  // sub-agents run read-only
   depth?: number;
+  /** Pictures that belong to the prompt, base64. */
+  images?: string[];
+  /** The caller runs its own check afterwards (a loop does), so this run may end while the project's tests still fail. */
+  checkedByCaller?: boolean;
+  /** Look and answer with a plan; change nothing. */
+  plan?: boolean;
+  /** What the user wrote while the agent works. Emptied by the agent between two steps. */
+  inbox?: string[];
+  /** What the whole request has cost so far. Helpers share it with the agent that started them. */
+  purse?: { cost: number };
 }
 
 export interface RunResult {
@@ -50,6 +66,8 @@ export interface RunResult {
   messages: Msg[];
   pendingToolCalls?: ToolCall[];
   error?: string;
+  files?: string[];
+  usage?: { in: number; out: number; cached: number; cost: number | null };
 }
 
 /**
@@ -146,26 +164,24 @@ async function buildSystem(ctx: Ctx, role: string, prompt: string, taskId: numbe
   return parts.join("\n\n");
 }
 
-/** Trim old tool outputs so long runs stay inside the context window (and stay fast/cheap). */
-/**
- * Keep context lean without thrashing the prompt cache: nothing changes until the transcript passes `budgetChars`
- * (~40k tokens); then ALL tool outputs older than the last few turns are cut at once, so the new prefix stays
- * stable (and cacheable) for many steps. The model can always re-read a file or re-run a command.
- */
-function compact(msgs: Msg[], budgetChars = 160_000, keepTail = 8) {
-  const total = msgs.reduce((s, m) => s + m.content.length, 0);
-  if (total <= budgetChars) return false;
-  for (let i = 1; i < msgs.length - keepTail; i++) {
-    const m = msgs[i];
-    if (m.role === "tool" && m.content.length > 600 && !m.content.endsWith("[older output trimmed — re-run or re-read if needed]")) {
-      m.content = m.content.slice(0, 400) + "\n…[older output trimmed — re-run or re-read if needed]";
-    }
-  }
-  return true;
-}
+const PLAN_ONLY = `# Plan first
+The user wants a plan before anything changes. You can only look, not change. Find out what you need from the code, then answer with the plan:
+what you will change and where (path:line), in which order, how you will check it, and what is risky or unclear. Ask about a decision only the user can make. Do not write the code itself.`;
+
+/** Set when a terminal chat runs a command such as /loop: /undo in that chat then takes back its changes too. */
+const CHAT = process.env.MEELIN_CHAT;
+delete process.env.MEELIN_CHAT; // not for the programs that the agent starts
+const SCREENSHOT = "Screenshot(s) from the tool call above.";
+/** The database keeps the names of the pictures a person added. Screenshots taken by tools are not kept. */
+const storable = (ctx: Ctx, m: Msg) => {
+  if (m.role !== "user" || !(m.images || m.pictures)) return m;
+  if (m.content === SCREENSHOT) return { role: m.role, content: `${m.content}\n[${m.images!.length} picture${m.images!.length > 1 ? "s" : ""}]` };
+  try { m.pictures ??= m.images!.map((b) => savePicture(ctx, b)); } catch { /* a full disk must not stop the answer */ }
+  return { role: m.role, content: m.content, pictures: m.pictures };
+};
 
 export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
-  const db = openDb(ctx);
+  const db = openDb(ctx), readonly = opts.readonly || opts.plan, purse = opts.purse ?? { cost: 0 };
   applyTuning(ctx);
   const role = opts.role ?? "default";
   const model = resolveModel(ctx, role);
@@ -174,53 +190,80 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
   const runId = opts.runId ?? `r-${crypto.randomUUID().slice(0, 8)}`;
 
   const s = db
-    .query("INSERT INTO sessions(task_id, role, model, prompt, reflected) VALUES (?,?,?,?,?) RETURNING id")
+    .query("INSERT INTO sessions(task_id, role, model, prompt, reflected, thread) VALUES (?,?,?,?,?,?) RETURNING id")
     // A read-only helper's findings are in its caller's transcript: reflecting on both would pay twice.
-    .get(opts.taskId ?? null, role, `${model.provider}/${model.model}`, opts.prompt, opts.depth && opts.readonly ? 1 : 0) as any;
+    .get(opts.taskId ?? null, role, `${model.provider}/${model.model}`, opts.prompt, opts.depth && opts.readonly ? 1 : 0, opts.depth || opts.taskId ? null : opts.threadId ?? null) as any;
   const sessionId: number = s.id;
   const send = (e: AgUiEvent) => {
     const ev = { ...e, timestamp: Date.now() };
     opts.onEvent?.(ev);
     emitLive("agui", { sessionId, taskId: opts.taskId, threadId, runId, event: ev }, brainPath(ctx));
   };
-  const record = (m: Msg) => db.query("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)").run(sessionId, m.role, JSON.stringify(m));
+  const record = (m: Msg) => db.query("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)").run(sessionId, m.role, JSON.stringify(storable(ctx, m)));
 
   const tracer = new Tracer(ctx, sessionId);
   const runSpan = tracer.start("run", { role, model: `${model.provider}/${model.model}` });
   const guard = new LoopGuard();
   let tools = await allTools(ctx);
-  const env: ToolEnv = { ctx, cwd, sessionId, taskId: opts.taskId, role, filesRead: new Set(), filesWritten: new Set(), active: new Set(), ask: opts.ask, readonly: opts.readonly, depth: opts.depth ?? 0, signal: opts.signal, send };
+  const env: ToolEnv = { ctx, cwd, sessionId, taskId: opts.taskId, role, filesRead: new Set(), filesWritten: new Set(), active: new Set(), ask: opts.ask, readonly, purse, depth: opts.depth ?? 0, signal: opts.signal, send, thread: opts.depth ? undefined : opts.threadId ?? CHAT, prompt: opts.prompt };
   const clientTools = new Map((opts.clientTools ?? []).map((t) => [t.name, t]));
 
   const retrieve = tracer.start("retrieve", {}, runSpan);
   const { active, skills } = await selectTools(ctx, role, opts.prompt);
   env.active = active;
-  const system = await buildSystem(ctx, role, opts.prompt, opts.taskId, cwd, skills, opts.extraSystem);
+  const hello = opts.depth ? null : await runHooks(ctx, "runStart", cwd, { prompt: opts.prompt, role });
+  const extra = [opts.extraSystem, opts.plan ? PLAN_ONLY : "", hello?.out ? `## From the user's own hook\n${hello.out}` : ""].filter(Boolean).join("\n\n");
+  const system = await buildSystem(ctx, role, opts.prompt, opts.taskId, cwd, skills, extra);
   tracer.end(retrieve, true, { tools: active.size, skills: skills.length, chars: system.length });
   const messages: Msg[] = [{ role: "system", content: system }, ...(opts.history ?? [])];
   const last = messages[messages.length - 1];
-  if (!(last?.role === "user" && last.content === opts.prompt) && last?.role !== "tool") messages.push({ role: "user", content: opts.prompt });
+  if (!(last?.role === "user" && last.content === opts.prompt) && last?.role !== "tool") messages.push({ role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) });
   for (const m of messages.slice(1)) record(m);
 
   send({ type: "RUN_STARTED", threadId, runId });
+  const shown = messages.at(-1);
+  if (opts.images?.length && shown?.role === "user" && shown.pictures?.length) send({ type: "CUSTOM", name: "pictures", value: shown.pictures });
   emit(db, "session.started", { sessionId, role, taskId: opts.taskId });
   const onDelta = opts.stream && opts.onEvent ? (d: Delta) => opts.onEvent!({ type: "CUSTOM", name: "draft", value: d }) : undefined;
   let finalText = "";
+  let unpriced = false, cost = 0, lastSize = 0, lastCount = 0, finishRounds = 0;
   let tokensIn = 0, tokensOut = 0, tokensCached = 0;
   let stepLimit = false;
   let plan: { content: string; status: string }[] | null = null;
   const finish = (status: "ok" | "error", error?: string) => {
     tracer.end(runSpan, status === "ok", { tokensIn, tokensOut, tokensCached, stepLimit, error });
-    db.query("UPDATE sessions SET status=?, ended_at=unixepoch(), files_read=?, files_written=?, tokens_in=?, tokens_out=?, tokens_cached=? WHERE id=?").run(
-      status, JSON.stringify([...env.filesRead]), JSON.stringify([...env.filesWritten]), tokensIn, tokensOut, tokensCached, sessionId,
+    db.query("UPDATE sessions SET status=?, ended_at=unixepoch(), files_read=?, files_written=?, tokens_in=?, tokens_out=?, tokens_cached=?, cost=? WHERE id=?").run(
+      status, JSON.stringify([...env.filesRead]), JSON.stringify([...env.filesWritten]), tokensIn, tokensOut, tokensCached, unpriced ? null : cost, sessionId,
     );
     emit(db, "session.ended", { sessionId, status, taskId: opts.taskId });
+  };
+
+  /** Everything that belongs after a run, whether it worked or not. */
+  const wrapUp = async (status: string, text: string, error?: string) => {
+    if (env.checkpoint) try { const id = await env.checkpoint, files = id ? await endCheckpoint(ctx, id) : []; if (files.length) send({ type: "CUSTOM", name: "checkpoint", value: { id, files } }); } catch (e) { emit(db, "checkpoint.error", { error: String(e) }); }
+    if (!opts.depth) await runHooks(ctx, "runEnd", cwd, { status, text, error, sessionId, files: [...env.filesWritten] });
+  };
+  const result = () => ({ files: [...env.filesWritten], usage: { in: tokensIn, out: tokensOut, cached: tokensCached, cost: unpriced ? null : purse.cost } });
+  const say = (m: Msg) => { messages.push(m); record(m); };
+  /** What the user wrote meanwhile becomes part of the conversation. */
+  const steer = () => {
+    const words = opts.inbox?.splice(0) ?? [];
+    if (words.length) { say({ role: "user", content: words.join("\n\n") }); send({ type: "CUSTOM", name: "steered", value: { text: words.join("\n\n") } }); }
+    return words.length > 0;
+  };
+  const shorten = async (window: number) => {
+    send({ type: "CUSTOM", name: "compacting", value: {} });
+    if (!(await summarize(model, messages, window, opts.signal))) return false;
+    db.query("INSERT INTO messages(session_id, role, content) VALUES (?,'compact',?)").run(sessionId, JSON.stringify(messages.slice(1).map((m) => storable(ctx, m))));
+    lastSize = 0; env.readCache?.clear(); // what was read is no longer in view
+    send({ type: "CUSTOM", name: "compacted", value: { tokens: tokens(messages) } });
+    return true;
   };
 
   try {
     const maxSteps = opts.maxSteps ?? ctx.config.agent.maxSteps;
     // AGENTS.md upkeep belongs to the main agent; helpers and reviewers leave it alone.
-    const keepsGuides = !env.depth && !opts.readonly && role !== "reviewer" && role !== "planner" && ctx.config.agentsMd.mode !== "off" && ctx.config.approval !== "readonly";
+    const keepsGuides = !env.depth && !readonly && role !== "reviewer" && role !== "planner" && ctx.config.agentsMd.mode !== "off" && ctx.config.approval !== "readonly";
     const staleKey = (s: { path: string; ref: string }) => `${s.path} ${s.ref}`;
     const staleBefore = new Set(keepsGuides ? staleRefs(ctx, cwd).map(staleKey) : []);
     let staleAsked = false;
@@ -230,14 +273,24 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
       send({ type: "STEP_STARTED", stepName: `step-${step}` });
       // Tools can change while the agent works: it forges one, a human approves or rejects one, an MCP server connects.
       if (step) tools = await allTools(ctx);
-      const specs = [...active].map((n) => tools.get(n)?.spec).filter(Boolean) as ToolSpec[];
+      if (step) steer();
+      const specs = [...active].map((n) => tools.get(n)).filter((t) => t && (!opts.plan || t.caps.every((c) => c === "read"))).map((t) => t!.spec);
       for (const t of clientTools.values()) specs.push(t);
-      compact(messages);
+      const window = await contextWindow(ctx, model);
+      if (trim(messages, Math.min(160_000, window * 1.75))) lastSize = 0;
+      // The provider's own count is exact; only what came after it is estimated.
+      const full = lastSize ? lastSize + tokens(messages.slice(lastCount)) : tokens(messages) + Math.ceil(JSON.stringify(specs).length / 3.5);
+      if (full > window * 0.8) try { await shorten(window); } catch (e) { if (opts.signal?.aborted) throw e; trim(messages, 0, 4); }
+      const max = ctx.config.spend.perRun;
+      if (max != null && purse.cost >= max) throw new Error(`This request reached its spending limit: ${money(purse.cost)} of ${money(max)}. Raise it with: meelin config set spend.perRun <dollars>`);
       const llmSpan = tracer.start("llm", { step, tools: specs.length }, runSpan);
       let r;
-      try { r = await chat(model, messages, specs, { cacheKey: `meelin-${threadId}`, signal: opts.signal, onDelta }); }
+      const askModel = () => chat(model, messages, specs, { cacheKey: `meelin-${threadId}`, signal: opts.signal, onDelta, onBackup: (from, to, why) => send({ type: "CUSTOM", name: "backup_model", value: { from, to, why } }) });
+      try { r = await askModel().catch(async (e) => { if (opts.signal?.aborted || !tooLong(e) || !(await shorten(Math.min(window, tokens(messages))))) throw e; return askModel(); }); }
       catch (e: any) { tracer.end(llmSpan, false, { error: String(e?.message ?? e).slice(0, 300) }); throw e; }
       tracer.end(llmSpan, true, { in: r.usage.in, out: r.usage.out, cached: r.usage.cached ?? 0, calls: r.toolCalls.length, stop: r.stop });
+      if (r.cost == null) unpriced = true; else { cost += r.cost; purse.cost += r.cost; }
+      lastSize = r.usage.in; lastCount = messages.length;
       tokensIn += r.usage.in; tokensOut += r.usage.out; tokensCached += r.usage.cached ?? 0;
 
       const messageId = `m-${sessionId}-${step}`;
@@ -261,6 +314,11 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
       }
       if (!r.toolCalls.length) {
         finalText = r.text;
+        if (opts.inbox?.length && step < maxSteps - 1) { // the user added something: the answer so far is shown, the work goes on
+          if (r.text) { send({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" }); send({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: r.text }); send({ type: "TEXT_MESSAGE_END", messageId }); }
+          steer();
+          continue;
+        }
         // This run removed or renamed something that the project instructions still name: whoever did it knows best how to fix the text.
         if (keepsGuides && edits && !staleAsked && step < maxSteps - 1) {
           staleAsked = true;
@@ -275,13 +333,13 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
         // (Helpers are skipped: their caller is verified on the combined result.)
         // Verification gate: the harness runs the project's checks itself whenever files changed since the last check.
         const writes = edits;
-        if (!env.depth && env.filesWritten.size && writes > verifiedAt && role !== "reviewer" && verifyRounds < (ctx.config.agent.verifyRounds ?? 2)) {
+        if (!env.depth && !opts.checkedByCaller && env.filesWritten.size && writes > verifiedAt && role !== "reviewer" && verifyRounds < (ctx.config.agent.verifyRounds ?? 2)) {
           const cmd = detectVerifyCommand(ctx, cwd, env.filesWritten);
           if (cmd) {
             verifiedAt = writes;
             send({ type: "CUSTOM", name: "verifying", value: { cmd } });
             const vSpan = tracer.start("verify", { cmd }, runSpan);
-            const v = await runVerify(cmd, cwd, opts.signal);
+            const v = await runVerify(cmd, cwd, opts.signal, ctx);
             if (opts.signal?.aborted) throw new Error("aborted");
             v.tail = redact(v.tail);
             tracer.end(vSpan, v.ok, { code: v.code, ms: v.ms });
@@ -300,6 +358,15 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
           // Out of verification rounds and still failing: never let a "tests pass" claim through unmarked.
           finalText = `⚠ NOT VERIFIED — Meelin ran \`${lastVerify.cmd}\` and it still fails. Treat the answer below as unfinished.\n\n${finalText}\n\n\`\`\`\n${lastVerify.tail.slice(-1200)}\n\`\`\``;
           verified = false;
+        }
+        if (!env.depth && ctx.config.hooks.beforeFinish?.length && finishRounds < 3 && step < maxSteps - 1) {
+          const h = await runHooks(ctx, "beforeFinish", cwd, { text: finalText, sessionId, files: [...env.filesWritten] });
+          if (!h.ok) {
+            finishRounds++; verified = true;
+            say({ role: "user", content: `[Meelin — automatic check set up by the user]\n\`${h.hook}\` does not accept this yet:\n\n${redact(h.out)}\n\nFix it, then give the final answer again.` });
+            send({ type: "CUSTOM", name: "hook_blocked", value: { point: "beforeFinish", hook: h.hook, out: h.out.slice(0, 500) } });
+            continue;
+          }
         }
         break;
       }
@@ -337,12 +404,13 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
         if (images.length) pendingImages.push(...images);
       }
       if (pendingImages.length) {
-        const im: Msg = { role: "user", content: "Screenshot(s) from the tool call above.", images: pendingImages.splice(0) };
+        const im: Msg = { role: "user", content: SCREENSHOT, images: pendingImages.splice(0) };
         messages.push(im);
         record({ role: "user", content: "[screenshot]" });
       }
       if (forClient.length) {
         // AG-UI frontend tools: hand control back; the client runs them and starts a new run with results.
+        await wrapUp("ok", r.text);
         finish("ok");
         send({ type: "RUN_FINISHED", threadId, runId, result: { awaiting: forClient.map((c) => c.id) } });
         return { sessionId, status: "awaiting_client_tool", text: r.text, messages, pendingToolCalls: forClient };
@@ -364,13 +432,15 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
     send({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
     send({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: finalText });
     send({ type: "TEXT_MESSAGE_END", messageId });
+    await wrapUp("ok", finalText);
     finish("ok");
-    send({ type: "RUN_FINISHED", threadId, runId, result: { text: finalText } });
-    return { sessionId, status: "ok", text: finalText, messages };
+    send({ type: "RUN_FINISHED", threadId, runId, result: { text: finalText, ...result() } });
+    return { sessionId, status: "ok", text: finalText, messages, ...result() };
   } catch (e: any) {
+    await wrapUp("error", finalText, String(e?.message ?? e)).catch(() => {});
     finish("error", String(e?.message ?? e));
     send({ type: "RUN_ERROR", message: String(e?.message ?? e) });
-    return { sessionId, status: "error", text: finalText, messages, error: String(e?.message ?? e) };
+    return { sessionId, status: "error", text: finalText, messages, error: String(e?.message ?? e), ...result() };
   }
 }
 
@@ -382,8 +452,14 @@ async function executeTool(ctx: Ctx, env: ToolEnv, tools: Map<string, any>, call
   if (env.readonly && !tool.caps.every((c: string) => c === "read")) return `Denied: this is a read-only sub-agent; ${call.name} changes state. Report what should change instead.`;
   const { decision, rule } = decide(ctx, tool, call.args);
   if (decision === "deny") return `Denied by policy (${rule}). Choose another approach.`;
+  const hook = await runHooks(ctx, "beforeTool", env.cwd, { sessionId: env.sessionId }, { name: call.name, args: call.args });
+  if (!hook.ok) return `Denied by the user's hook \`${hook.hook}\`: ${redact(hook.out)}`;
+  const shell = call.name === "bash" || call.name === "process_start";
+  let outside = false;
   if (decision === "ask") {
-    const reason = `${call.name} matched "${rule}"`;
+    // A person reads the exact command now. In "ask" mode everything is asked about, so there it stays in the sandbox.
+    outside = shell && shellSandboxed(ctx) && rule !== "approval=ask";
+    const reason = `${call.name} matched "${rule}"${outside ? "; runs outside the sandbox" : ""}`;
     if (env.ask) {
       const id = requestApproval(ctx, { sessionId: env.sessionId, taskId: env.taskId, tool: call.name, args: call.args, reason });
       const ok = await env.ask(`${call.name} ${JSON.stringify(call.args).slice(0, 400)}\n  (${reason})`);
@@ -401,11 +477,25 @@ async function executeTool(ctx: Ctx, env: ToolEnv, tools: Map<string, any>, call
     }
   }
   try {
-    const out = await tool.run(call.args ?? {}, env);
-    return redact(out);
+    const changes = tool.caps.some((c: string) => c === "write" || c === "exec") || (call.name === "delegate" && call.args?.tasks?.some?.((t: any) => t?.write));
+    if (changes && !env.readonly && !env.depth && !env.taskId && env.cwd === ctx.root) await (env.checkpoint ??= beginCheckpoint(ctx, { sessionId: env.sessionId!, thread: env.thread, prompt: env.prompt ?? "" }).catch((e) => { emit(openDb(ctx), "checkpoint.error", { error: String(e) }); return null; }));
+    const out = await tool.run(call.args ?? {}, outside ? { ...env, outside } : env);
+    const types = ["edit_file", "multi_edit", "write_file"].includes(call.name) && ctx.config.agent.types !== "off" ? await typeErrors(ctx, env, String(call.args?.path)) : "";
+    const after = await runHooks(ctx, "afterTool", env.cwd, { sessionId: env.sessionId, result: out.slice(0, 20_000) }, { name: call.name, args: call.args });
+    const said = after.ok ? after.out : `${after.hook} failed: ${after.out}`;
+    return redact(out + types + (said ? `\n\n[the user's hook]\n${said}` : ""));
   } catch (e: any) {
     return `Error: ${e?.message ?? e}`;
   }
+}
+
+/** Errors the language server sees in the file just edited. Never holds an edit up for long, and says nothing when unsure. */
+async function typeErrors(ctx: Ctx, env: ToolEnv, path: string): Promise<string> {
+  const { fileProblems, serverFor, showProblems } = await import("./lsp");
+  if (!serverFor(env.cwd, path)) return "";
+  const list = await Promise.race([fileProblems(ctx, env.cwd, safePath(env, path), 3000).catch(() => null), Bun.sleep(4000).then(() => null)]);
+  const errors = list?.filter((p) => p.severity === 1) ?? [];
+  return errors.length ? `\n\nThe language server reports ${errors.length} error${errors.length > 1 ? "s" : ""} in this file now:\n${showProblems(errors.slice(0, 12))}` : "";
 }
 
 /** Last line of defence: scrub credential-looking strings from tool output before the model sees it. */

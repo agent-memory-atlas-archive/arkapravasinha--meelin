@@ -9,21 +9,32 @@ import { openDb, kvGet, kvSet } from "./db";
 import { indexCode } from "./indexer";
 import { search, formatHits } from "./search";
 import { runAgent, type RunOpts } from "./agent";
-import { LivePrinter } from "./live";
+import { Prose, LivePrinter } from "./live";
 import { banner, canAnimate } from "./banner";
+import { attach, findFiles } from "./attach";
+import { listChats, loadChat } from "./chats";
+import { undo } from "./checkpoint";
+import { listLoops } from "./loop";
+import { aboutPicture, askTerminal, drawPicture, drawsWith, openPicture, savePicture } from "./picture";
+import { clipboardImage, pasteHelp } from "./clipboard";
+import { summarize, tokens } from "./context";
+import { stopServers } from "./lsp";
+import { money } from "./prices";
+import { getSpec, listSpecs, type Spec } from "./spec";
 import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
 import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
 import { drain } from "./orchestrator";
 import { listApprovals, resolveApproval, personOnly } from "./approvals";
 import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, toolSource, listSkills, type Home } from "./forge";
 import { PRESETS, detectProviders } from "./presets";
-import { listModels, parseRef, pingModel, providerConfig } from "./providers";
+import { listModels, parseRef, pingModel, providerConfig, resolveModel } from "./providers";
 import { syncAll } from "./connectors";
 import { studyTick, studyAll } from "./study";
 import { evolve } from "./evolve";
 import { sessionTrace, trajectoryStats, analyzeTrajectories } from "./trace";
 import { runSuite } from "./eval";
-import { sandboxAvailable } from "./forge";
+import { sandboxAvailable, shellSandboxed } from "./sandbox";
+import { webEngine } from "./websearch";
 import { WINDOWS, gitBash } from "./platform";
 import { SLASH, complete, isExit, matching, parseSlash, slashInput, slashLine, type Option, type Sources } from "./slash";
 
@@ -52,7 +63,15 @@ ${c.b("Workspaces & brains")}
 
 ${c.b("Work")}
   meelin                          interactive chat in this repo (alias: chat)
-  meelin run "<prompt>" [--role coder|planner|reviewer]
+  meelin run "<prompt>" [--role coder|planner|reviewer] [--plan] [--continue] [--image a.png] [--json|--stream-json]
+  meelin chat --continue          go on with the last chat (chats: list · --resume <number>)
+  meelin status                   what needs you, and what is going on
+  meelin undo | redo [id]         take back the file changes of a request
+  meelin loop "<goal>" --until "<command>" [--max 10] [--budget 2]     rounds until the check passes
+  meelin spec new "<idea>"        write a spec · spec approve|build|check|show <name>
+  meelin pr [checks|comments|fix] [number]     pull requests (needs gh)
+  meelin cost [--days 30]         what the models cost     meelin hooks [ls|add|rm]     your own commands around actions
+  meelin acp                      for editors that speak the Agent Client Protocol (Zed, JetBrains, …)
   meelin task add "<title>" [--body ..] [--todo]     task ls [status]   task show <id>   task move <id> <status>
   meelin work [--concurrency N]   process todo tasks now (planner → coder → reviewer)
   meelin approvals | approve <id> [note] | deny <id> [note]
@@ -67,7 +86,7 @@ ${c.b("Self-improvement")}
   meelin forge ls|show|approve|reject|disable|rollback <tool>      meelin skills
   meelin forge keep <tool> global|workspace    use it in every repo, or only here (skills keep <skill> …)
   meelin forge use-global on|off               use or ignore your global tools in this repo
-  meelin trace <sessionId> | trace stats     meelin tune show|reset
+  meelin trace [sessionId] | trace stats     meelin tune show|reset
   meelin eval [--repeat N] [--only id] [--suite file.json]
 
 ${c.b("Providers")}
@@ -86,13 +105,17 @@ ${c.b("Integrations")}
   meelin notify test
 `;
 
+/** Flags that never take the next word as their value. */
+const SWITCHES = new Set(["json", "stream-json", "plan", "continue", "draft"]);
+
 function flags(argv: string[]) {
   const pos: string[] = [], f: Record<string, string | boolean> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=");
-      if (v != null) f[k] = v;
+      if (v != null) f[k] = a.slice(k.length + 3);
+      else if (SWITCHES.has(k)) f[k] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith("--")) f[k] = argv[++i];
       else f[k] = true;
     } else pos.push(a);
@@ -119,40 +142,83 @@ function saveConfig(ctx: Ctx, mutate: (cfg: any) => void, scope: "workspace" | "
 const CHAT_ROLES = ROLES.filter((r) => r !== "embedder");
 const showModels = (ctx: Ctx) => ROLES.map((r) => `${r.padEnd(10)} ${ctx.config.models[r] || c.d(r === "embedder" ? "off (keyword search only)" : `same as default`)}`).join("\n");
 
-async function confirmTty(q: string, signal?: AbortSignal): Promise<boolean> {
+async function confirmTty(q: string, signal?: AbortSignal, label = "⚠ approval"): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^y(es)?$/i.test((await rl.question(`\n${c.y("⚠ approval")} ${q}\n  allow? [y/N] `, signal ? { signal } : {})).trim()); }
+  try { return /^y(es)?$/i.test((await rl.question(`\n${c.y(label)} ${q}\n  ${label.startsWith("⚠") ? "allow? " : ""}[y/N] `, signal ? { signal } : {})).trim()); }
   catch { return false; } // stopped with Ctrl-C
   finally { rl.close(); }
 }
 
-/** Run the agent in this terminal: text as it is written, a status line, and Ctrl-C to stop the reply (twice to quit). */
-async function runHere(ctx: Ctx, o: Pick<RunOpts, "prompt" | "role" | "history">) {
-  const input = process.stdin, keys = !!input.isTTY && !!process.stdout.isTTY, stop = new AbortController();
-  const ui = new LivePrinter(process.stdout, c, keys ? "Ctrl-C stops" : "");
+/** Lend this terminal to something that runs agents: text as it is written, Ctrl-C to stop (twice to quit), and typing to add a word. */
+async function inTerminal<T>(work: (o: Required<Pick<RunOpts, "ask" | "signal" | "onEvent" | "stream">>) => Promise<T>, inbox?: string[]): Promise<T> {
+  const input = process.stdin, keys = !!input.isTTY && !!process.stdout.isTTY, stop = new AbortController(), dec = new TextDecoder();
+  const ui = new LivePrinter(process.stdout, c, keys ? (inbox ? "type to add something · Ctrl-C stops" : "Ctrl-C stops") : "");
+  let typed = "";
   const onKey = (b: Buffer | string) => {
-    if (!String(b).includes("\x03")) return;
-    if (stop.signal.aborted) { ui.stop(); input.setRawMode(false); process.exit(130); }
-    stop.abort();
+    const s = typeof b === "string" ? b : dec.decode(b, { stream: true });
+    if (s.includes("\x03")) {
+      if (stop.signal.aborted) { ui.stop(); input.setRawMode(false); process.exit(130); }
+      return stop.abort();
+    }
+    if (!inbox) return;
+    if (s === "\x1b") typed = "";
+    else if (s.startsWith("\x1b")) return; // arrow keys and the like
+    else for (const ch of s) {
+      if (ch === "\r" || ch === "\n") { const t = typed.trim(); typed = ""; if (t) { inbox.push(t); ui.told(t); } }
+      else if (ch === "\x7f" || ch === "\b") typed = [...typed].slice(0, -1).join("");
+      else if (ch >= " " || ch === "\t") typed += ch;
+    }
+    ui.typing(typed);
   };
   const listen = () => { if (keys) { input.setRawMode(true); input.on("data", onKey); input.resume(); } };
   const mute = () => { if (keys) { input.off("data", onKey); input.setRawMode(false); input.pause(); } };
   const ask = (q: string) => ui.during(async () => { mute(); try { return await confirmTty(q, stop.signal); } finally { listen(); } });
   listen(); ui.start();
-  try { return await runAgent(ctx, { ...o, signal: stop.signal, stream: ui.live, onEvent: ui.on, ask }); }
+  try { return await work({ signal: stop.signal, stream: ui.live, onEvent: ui.on, ask }); }
   finally { ui.stop(); mute(); }
 }
 
+type HereOpts = Pick<RunOpts, "prompt" | "role" | "history" | "images" | "plan" | "threadId">;
+async function runHere(ctx: Ctx, o: HereOpts) {
+  const inbox: string[] = [];
+  let change: number | undefined;
+  const r = await inTerminal((t) => runAgent(ctx, { ...o, ...t, inbox, onEvent: (e) => { if (e.type === "CUSTOM" && e.name === "checkpoint") change = e.value.id; t.onEvent(e); } }), inbox);
+  if (r.usage?.cost) console.log(c.d(`${money(r.usage.cost)} for this answer`));
+  return { ...r, change, left: inbox };
+}
+
+const PIC = /\.(png|jpe?g|gif|webp)$/i;
+/** What goes to the model, drawn in the terminal so that the user sees it is the right picture. */
+function showPicture(b64: string, name: string) {
+  const high = process.stdout.rows ?? 24;
+  // Made of characters a picture needs all the room there is; real pixels are clear at a smaller size.
+  const rows = drawsWith(process.env) === "blocks" ? Math.min(36, high - 5) : Math.min(24, Math.round(high * 0.6));
+  const img = process.stdout.isTTY && !process.env.NO_COLOR ? drawPicture(b64, process.env, Math.min(120, (process.stdout.columns ?? 80) - 2), Math.max(6, rows)) : null;
+  if (img) console.log(img);
+  console.log(c.d(`▣ ${name} · ${aboutPicture(b64)}`));
+}
+const newThread = () => `chat-${Date.now().toString(36)}`;
+const day = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const chatRows = (ctx: Ctx) => listChats(ctx, 20).map((x, i) => `${String(i + 1).padStart(3)}  ${c.d(day(x.last).padEnd(22))} ${x.title.replace(/\s+/g, " ").slice(0, 70)} ${c.d(`${x.runs} message${x.runs > 1 ? "s" : ""}`)}`).join("\n") || "no saved chats yet";
+
+/** For scripts: one JSON object at the end, or with --stream-json one event per line. */
+async function runJson(ctx: Ctx, o: HereOpts, events: boolean) {
+  const out = (x: any) => process.stdout.write(`${JSON.stringify(x)}\n`);
+  const r = await runAgent(ctx, { ...o, ask: async () => false, onEvent: events ? out : undefined }); // nobody can be asked: what needs a yes is declined
+  out({ ...(events ? { type: "RESULT" } : {}), status: r.status, text: r.text, error: r.error ?? null, thread: o.threadId, session: r.sessionId, files: r.files ?? [], usage: r.usage });
+  return r;
+}
+
 /** Run one of Meelin's own commands from the chat, with the terminal to itself. Ctrl-C stops the command, not the chat. */
-async function runOwn(args: string[], cwd: string) {
+async function runOwn(args: string[], cwd: string, thread?: string) {
   const stay = () => {};
   process.on("SIGINT", stay);
-  try { await Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), ...args], { cwd, stdio: [process.stdin.isTTY ? "inherit" : "ignore", "inherit", "inherit"] }).exited; }
+  try { await Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), ...args], { cwd, env: { ...process.env, MEELIN_CHAT: thread }, stdio: [process.stdin.isTTY ? "inherit" : "ignore", "inherit", "inherit"] }).exited; }
   finally { process.off("SIGINT", stay); }
 }
 
-async function chatRepl(ctx: Ctx, role: string) {
+async function chatRepl(ctx: Ctx, role: string, resume?: string) {
   const model = ctx.config.models[role as "default"] ?? ctx.config.models.default;
   if (process.stdin.isTTY && canAnimate(process.stdout)) {
     process.stdin.setRawMode(true); // keys pressed meanwhile wait for the prompt instead of showing up in the picture
@@ -184,25 +250,68 @@ async function chatRepl(ctx: Ctx, role: string) {
     if (ended) return Promise.resolve(null);
     return new Promise<string | null>((done) => { next = done; rl.setPrompt(c.cy("› ")); rl.prompt(); });
   };
-  let history: any[] = [];
+  let history: any[] = [], thread = newThread(), pasted: string[] = [];
+  const past: { change?: number; length: number }[] = []; // how long the conversation was before each message
+  const start = (t: string) => { const got = loadChat(ctx, t || undefined); history = got.messages; thread = got.thread; past.length = 0; console.log(c.d(`going on with: ${got.title.slice(0, 100)}`)); const seen = history.findLast((m) => m.role === "user" && m.images?.length), last = history.findLast((m) => m.role === "assistant" && m.content); if (seen) showPicture(seen.images.at(-1), "the last picture of this chat"); if (last) console.log(`\n${process.stdout.isTTY && !process.env.NO_COLOR ? new Prose().add(last.content.slice(-1500), true).shown : last.content.slice(-1500)}`); };
+  if (resume !== undefined) start(resume);
+  if (tty) await askTerminal(process.stdin, process.stdout);
+  const paste = () => {
+    const img = clipboardImage();
+    if (process.stdout.isTTY) process.stdout.write("\r\x1b[J"); // the prompt comes back below the picture
+    if (!img) { console.log(c.y(pasteHelp)); return null; }
+    pasted.push(img); showPicture(img, `picture ${pasted.length}`);
+    return `[picture ${pasted.length}] `;
+  };
+  from.paste = paste;
+  let waitingFor: string | null = null, plan = false;
   while (true) {
-    const line = await read();
+    const line: string | null = waitingFor ?? await read();
+    waitingFor = null; plan = false;
     if (line === null) break; // Ctrl-D, or the end of piped input
     const q = line.trim();
     if (!q) continue;
     if (isExit(q)) break;
-    const slash = parseSlash(q);
+    let slash = parseSlash(q), words = q;
+    if (slash?.name === "plan" && slash.rest) { plan = true; words = slash.rest; slash = null; }
     if (slash?.name === "exit") break;
     if (slash?.run) {
       shut();
-      await runOwn(slash.run, ctx.root);
+      const top = openDb(ctx).query("SELECT max(id) n FROM checkpoints").get() as any;
+      await runOwn(slash.run, ctx.root, thread);
+      const cps = openDb(ctx).query("SELECT id FROM checkpoints WHERE thread=? AND id>? AND undone=0").all(thread, top?.n ?? 0) as any[];
+      if (cps.length) { // the conversation has to know what happened to the files
+        const loop = slash.name === "loop" ? listLoops(ctx, 1)[0] : null, rounds = loop ? JSON.parse(loop.rounds) as { n: number; summary: string; files: string[] }[] : [];
+        history.push({ role: "user", content: `(I ran "${q}" here, and it changed files.${loop ? ` Result: ${loop.status}, ${loop.note}.${rounds.slice(-6).map((r) => `\n- Round ${r.n} (${r.files.join(", ") || "no files"}): ${r.summary.replace(/\s+/g, " ").slice(0, 400)}`).join("")}` : ""})` }, { role: "assistant", content: "Noted." });
+        console.log(c.d(cps.length > 1 ? `/undo takes the changes of the last round back, ${cps.length} times takes back all` : "/undo takes the file changes back"));
+      }
       try { reloadCtx(ctx); Object.assign(ctx.config.models, chosen); } catch (e: any) { console.log(c.r(e.message)); } // the command may have changed settings
       continue;
     }
     if (slash) {
       const { name, rest } = slash;
       if (name === "help") console.log(SLASH.map((s) => `  ${slashLine(s).padEnd(34)} ${c.d(s.desc)}`).join("\n") + c.d("\n\n  All commands, outside the chat: meelin help"));
-      else if (name === "clear") { history = []; console.log(c.d("cleared")); }
+      else if (name === "clear") { history = []; thread = newThread(); pasted = []; past.length = 0; console.log(c.d("cleared")); }
+      else if (name === "plan") console.log("say what to plan: /plan <task>");
+      else if (name === "chats") console.log(`${chatRows(ctx)}\n${c.d("/resume <number> goes on with one")}`);
+      else if (name === "resume") { try { start(rest); } catch (e: any) { console.log(c.r(e.message)); } }
+      else if (name === "picture") {
+        const b = pasted.at(-1) ?? history.findLast((m) => m.role === "user" && m.images?.length)?.images.at(-1);
+        console.log(b ? c.d(`opened ${openPicture(ctx, savePicture(ctx, b))}`) : "no picture in this chat yet. Ctrl-V adds the one on the clipboard, @file.png one of the project");
+      }
+      else if (name === "paste") { const t = paste(); if (t) { typed = typed.slice(); console.log(c.d(`added as ${t.trim()}: it goes with your next message`)); } }
+      else if (name === "undo" || name === "redo") {
+        try {
+          const r = await undo(ctx, { thread, redo: name === "redo" });
+          const last = past.at(-1);
+          if (name === "undo" && last?.change === r.checkpoint.id) { history = history.slice(0, last.length); past.pop(); } // the message is taken back too
+          else history.push({ role: "user", content: `(I ${name === "undo" ? "took back" : "brought back"} the file changes of "${r.checkpoint.prompt.slice(0, 120)}".)` }, { role: "assistant", content: "Noted." });
+          console.log(`${name === "undo" ? "taken back" : "brought back"}: ${r.files.join(", ")}`);
+        } catch (e: any) { console.log(c.y(e.message)); }
+      } else if (name === "compact") {
+        const msgs: any[] = [{ role: "system", content: "" }, ...history];
+        try { console.log(c.d("summarizing…")); const m = resolveModel(ctx, role as Role); if (await summarize(m, msgs, Math.max(2000, tokens(msgs)))) { history = msgs.slice(1); past.length = 0; console.log(c.d(`shortened to about ${tokens(history)} tokens`)); } else console.log("nothing to shorten yet"); }
+        catch (e: any) { console.log(c.r(e.message)); }
+      }
       else if (name === "role") {
         if ((CHAT_ROLES as string[]).includes(rest)) role = rest; else console.log(`roles: ${CHAT_ROLES.join(", ")}`);
         console.log(c.d(`role: ${role}`));
@@ -216,11 +325,25 @@ async function chatRepl(ctx: Ctx, role: string) {
       continue;
     }
     shut();
-    const r = await runHere(ctx, { prompt: q, role: role as any, history });
+    const got = attach(ctx, words, true);
+    for (const p of got.problems) console.log(c.y(`! ${p}`));
+    const texts = got.files.filter((f) => !PIC.test(f)), pics = got.files.filter((f) => PIC.test(f));
+    if (texts.length) console.log(c.d(`attached: ${texts.join(", ")}`));
+    got.images.forEach((b, i) => showPicture(b, pics[i] ?? "picture"));
+    const images = [...got.images, ...pasted]; pasted = [];
+    const length = history.length;
+    const r = await runHere(ctx, { prompt: got.prompt, images, role: role as any, history, threadId: thread, plan });
+    past.push({ change: r.change, length });
+    if (r.left.length) waitingFor = r.left.join("\n"); // written too late for this answer: it is the next message
+    if (r.change) console.log(c.d("/undo takes the file changes back"));
     history = r.messages.slice(1).filter((m) => m.role !== "system");
     // A run that was stopped or failed can end on a tool result. Close that turn, or the next message would count as part of it.
     if (r.status === "error" && history.at(-1)?.role !== "assistant") history.push({ role: "assistant", content: `(stopped: ${r.error})` });
     reflectPending(ctx).catch(() => {});
+    if (plan && r.status === "ok" && tty && !waitingFor) {
+      if (await confirmTty("Carry out this plan?", undefined, "the plan is ready")) waitingFor = "Yes, carry out this plan.";
+      else console.log(c.d("Nothing was changed. Say what should be different, or go on with something else."));
+    }
   }
   release();
   const own = rl; rl = null; own?.close();
@@ -246,6 +369,9 @@ function chatSources(ctx: Ctx): Sources {
     tools: () => listForged(ctx).map((t: any) => ({ value: t.name, desc: t.status })),
     skills: () => listSkills(ctx).map((t: any) => ({ value: t.name, desc: t.description })),
     approvals: () => listApprovals(ctx, "pending").map((a) => ({ value: String(a.id), desc: `${a.tool} ${a.args}`.slice(0, 60) })),
+    specs: () => listSpecs(ctx).map((s) => s.name),
+    chats: () => listChats(ctx, 20).map((x, i) => ({ value: String(i + 1), desc: x.title.replace(/\s+/g, " ").slice(0, 60) })),
+    files: (q) => findFiles(ctx, q),
     mcp: () => Object.keys((ctx.config as any).mcp?.servers ?? (ctx.config as any).mcpServers ?? {}),
   };
 }
@@ -337,6 +463,10 @@ async function doctor(ctx: Ctx) {
   if (WINDOWS) ok(!!gitBash(), "Git Bash for shell commands", "winget install Git.Git (without it PowerShell is used)");
   ok(!!Bun.which("rg"), "ripgrep (faster grep)", WINDOWS ? "winget install BurntSushi.ripgrep.MSVC" : "brew install ripgrep");
   ok(!!sandboxAvailable(), `OS sandbox for forged tools (${sandboxAvailable() ?? "none"})`, WINDOWS ? "not available on Windows: agents cannot build their own tools there" : "Linux: install bubblewrap (bwrap) and allow it to use user namespaces");
+  ok(shellSandboxed(ctx), "shell commands run in the OS sandbox", ctx.config.sandbox.shell ? "no sandbox on this computer: commands are only checked by your rules" : "switched off: meelin config set sandbox.shell true");
+  ok(!!Bun.which("gh"), "GitHub pull requests (gh)", "https://cli.github.com, then: gh auth login");
+  const web = webEngine(ctx);
+  ok(!!web, `web search${web ? ` (${web.engine})` : ""}`, "set BRAVE_API_KEY or TAVILY_API_KEY, or web.engine searxng with web.url");
   console.log(c.b("\nWorkspace"));
   ok(existsSync(join(ctx.root, ".git")), `git repo at ${ctx.root}`, "worktree isolation needs git");
   const db = openDb(ctx);
@@ -390,14 +520,81 @@ async function main() {
       if (Bun.spawnSync(plan.run, { stdio: ["inherit", "inherit", "inherit"] }).exitCode !== 0) { process.exitCode = 1; return console.log(`The update did not work. Run it yourself: ${plan.tell}`); }
       return console.log("Updated. Restart a running `meelin serve` to use it.");
     }
-    case "chat": return chatRepl(ctx, String(f.role ?? "default"));
+    case "chat": return chatRepl(ctx, String(f.role ?? "default"), f.continue ? "" : f.resume === true ? "" : (f.resume as string | undefined));
+    case "chats": return console.log(chatRows(ctx));
     case "run": {
-      const r = await runHere(ctx, { prompt: pos.join(" "), role: (f.role as any) ?? "default" });
+      const piped = pos.includes("-") ? (await Bun.stdin.text()).trim() : "";
+      const text = [pos.filter((p) => p !== "-").join(" "), piped].filter(Boolean).join("\n\n");
+      if (!text) throw new Error('say what to do: meelin run "<prompt>" (with - it reads more from standard input)');
+      const got = attach(ctx, text, true), old = f.continue || f.resume ? loadChat(ctx, f.resume && f.resume !== true ? String(f.resume) : undefined) : null;
+      const images = [...got.images, ...(f.image ? String(f.image).split(",").map((p) => { if (!/\.(png|jpe?g|gif|webp)$/i.test(p)) throw new Error(`${p} is not a picture`); return readFileSync(p).toString("base64"); }) : [])];
+      for (const p of got.problems) console.error(c.y(`! ${p}`));
+      const o: HereOpts = { prompt: got.prompt, images, role: (f.role as any) ?? "default", plan: !!f.plan, history: old?.messages, threadId: old?.thread ?? newThread() };
+      const r = f.json || f["stream-json"] ? await runJson(ctx, o, !!f["stream-json"]) : await runHere(ctx, o);
       await reflectPending(ctx).catch(() => {});
       process.exitCode = r.status === "error" ? 1 : 0;
       return;
     }
     case "index": { const s = await indexCode(ctx); return console.log(`${s.scanned} files scanned, ${s.changed} changed, ${s.removed} removed, ${s.chunks} chunks · ${s.ms}ms` + (s.embedError ? c.y(`\n! embeddings skipped (keyword search still works): ${s.embedError}`) : "") + (s.graph ? `\ncode graph: ${s.graph.files} files (${s.graph.parsed} re-parsed), ${s.graph.ms}ms` : "")); }
+    case "undo": case "redo": { const r = await undo(ctx, { id: pos[0] ? +pos[0] : undefined, redo: cmd === "redo" }); return console.log(`${cmd === "undo" ? "taken back" : "brought back"}: ${r.files.join(", ")}\n${c.d(`from: ${r.checkpoint.prompt.replace(/\s+/g, " ").slice(0, 100)}`)}`); }
+    case "acp": { const { serveAcp } = await import("./acp"); await serveAcp(process.stdin as any, (l) => process.stdout.write(l)); return process.exit(0); }
+    case "loop": {
+      const L = await import("./loop"), [sub, arg] = pos;
+      const show = (l: any) => `${c.b(`#${l.id}`)} ${l.status === "done" ? c.g(l.status) : c.y(l.status)} ${l.goal.replace(/\s+/g, " ").slice(0, 80)} ${c.d(`${JSON.parse(l.rounds).length} rounds${l.cost ? ` · ${money(l.cost)}` : ""}`)}${l.note ? `\n    ${c.d(l.note)}` : ""}`;
+      if (!sub || (sub === "ls" && pos.length === 1)) return console.log(L.listLoops(ctx).map(show).join("\n") || 'no loops yet. Start one: meelin loop "make the tests pass" --until "bun test"');
+      if (sub === "show" && +arg) { const l = L.listLoops(ctx, 1000).find((x) => x.id === +arg); if (!l) throw new Error(`no loop #${arg}`); return console.log(`${show(l)}\n${JSON.parse(l.rounds).map((r: any) => `\n${r.ok ? c.g("✓") : c.y("✗")} Round ${r.n} ${c.d(r.files.join(", ") || "no files changed")}\n${r.summary.slice(0, 800)}`).join("\n")}`); }
+      const r = await inTerminal((t) => L.runLoop(ctx, { ...t, goal: pos.join(" "), until: typeof f.until === "string" ? f.until : undefined, max: f.max ? +f.max : undefined, budget: f.budget ? +f.budget : undefined }));
+      console.log(`\n${r.status === "done" ? c.g("✓ done") : c.y("■ stopped")}: ${r.note}${r.cost ? c.d(` · ${money(r.cost)}`) : ""}`);
+      process.exitCode = r.status === "done" ? 0 : 1;
+      return;
+    }
+    case "spec": {
+      const S = await import("./spec"), [sub = "ls", ...a] = pos;
+      const mark: Record<string, string> = { draft: c.y("waits for your approval"), changed: c.y("changed since your approval"), approved: c.cy("approved, not built"), building: c.cy("being built"), built: c.g("built, every requirement met"), failing: c.r("built, but requirements are not met") };
+      const show = (s: Spec) => `${c.b(s.title)} ${mark[s.state]}\n${c.d(`specs/${s.name}/spec.md`)}\n${s.requirements.map((r) => { const v = s.verdicts.find((x) => x.id === r.id); return `  ${v ? (v.ok ? c.g("✓") : c.r("✗")) : c.d("·")} ${r.id} ${r.text}${v ? c.d(`\n      ${v.why}`) : ""}`; }).join("\n")}${s.tasks.length ? `\n${s.tasks.map((t) => `  ${t.done ? c.g("☑") : "☐"} ${t.id} ${t.title} ${c.d(`(${t.reqs.join(", ")})`)}`).join("\n")}` : ""}`;
+      if (sub === "ls" || sub === "list") return console.log(S.listSpecs(ctx).map((s) => `${s.name.padEnd(30)} ${mark[s.state]} ${c.d(`${s.requirements.length} requirements, ${s.tasks.filter((t) => t.done).length}/${s.tasks.length} tasks`)}`).join("\n") || 'no specs yet. Start one: meelin spec new "<what you want>"');
+      if (sub === "new") { const s = await inTerminal((t) => S.newSpec(ctx, a.join(" "), t, f.name ? String(f.name) : undefined)); return console.log(`\n${show(s)}\n\nRead it and change what you like. Then:\n  meelin spec approve ${s.name}\n  meelin spec build ${s.name}`); }
+      if (!a[0]) throw new Error(`usage: meelin spec ${sub} <name>`);
+      if (sub === "show") return console.log(show(getSpec(ctx, a[0])));
+      if (sub === "approve") { const s = S.approveSpec(ctx, a[0]); return console.log(`${c.g("approved")}: ${s.title} (${s.requirements.length} requirements)\nBuild it: meelin spec build ${s.name}`); }
+      const run = sub === "plan" ? S.planSpec : sub === "build" ? S.buildSpec : sub === "check" ? S.checkSpec : null;
+      if (!run) throw new Error("use: meelin spec ls | new \"<idea>\" | show|approve|plan|build|check <name>");
+      const s = await inTerminal((t) => run(ctx, a[0], t));
+      console.log(`\n${show(s)}`);
+      process.exitCode = sub !== "plan" && s.state !== "built" ? 1 : 0;
+      return;
+    }
+    case "pr": {
+      const P = await import("./pr"), sub = /^\d+$/.test(pos[0] ?? "") ? "view" : pos[0] ?? "view", n = pos.map(Number).find((x) => x > 0);
+      if (sub === "fix") { const r = await runHere(ctx, { prompt: P.fixPrompt(n), role: "coder", threadId: newThread() }); process.exitCode = r.status === "error" ? 1 : 0; return; }
+      return console.log((await P.readPr({ cwd: ctx.root }, sub, n)).replace(/^<untrusted-github-content>\n|\n<\/untrusted-github-content>[\s\S]*$/g, ""));
+    }
+    case "status": {
+      const s = (await import("./status")).status(ctx);
+      if (f.json) return console.log(JSON.stringify(s, null, 2));
+      console.log(s.needsYou.length ? `${c.b("Needs you")}\n${s.needsYou.map((n) => `  ${c.y("●")} ${n.what}\n    ${c.d(n.how)}`).join("\n")}\n` : `${c.g("✓")} Nothing needs you.\n`);
+      console.log(s.now.map(([k, v]) => `  ${c.b(k.padEnd(8))} ${v}`).join("\n"));
+      if (s.insights.length) console.log(`\n${c.b("Noticed")}\n${s.insights.map((i) => `  ${i.title}${i.text ? c.d(`\n    ${i.text.slice(0, 200)}`) : ""}`).join("\n")}`);
+      return;
+    }
+    case "cost": {
+      const S = await import("./spend"), P = await import("./prices");
+      if (!Object.keys(ctx.config.spend.prices ?? {}).length) await P.refreshPrices(ctx);
+      const rows = S.spendRows(ctx, f.days ? +f.days : 30), k = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
+      const lim = ctx.config.spend;
+      return console.log(`${c.b("Today")} ${money(S.spentToday(ctx))}${lim.perDay != null ? ` of ${money(lim.perDay)}` : c.d(" · no limit (meelin config set spend.perDay 5)")}${lim.perRun != null ? c.d(` · at most ${money(lim.perRun)} per request`) : ""}\n${rows.map((r) => `${r.day}  ${(r.unpriced ? c.y("price unknown") : money(r.cost)).padEnd(9)} ${r.model.padEnd(40)} ${c.d(`${r.calls} calls · ${k(r.tokens_in)} in · ${k(r.tokens_out)} out`)}`).join("\n") || c.d("nothing used yet")}`);
+    }
+    case "hooks": {
+      const { HOOK_POINTS } = await import("./hooks"), [sub = "ls", at, ...a] = pos, scope = f.global ? "global" : "workspace";
+      if (sub === "add") {
+        if (!HOOK_POINTS.includes(at as any) || !a.length) throw new Error(`usage: meelin hooks add <${HOOK_POINTS.join("|")}> "<command>" [--match "bash:*git commit*"] [--global]`);
+        saveConfig(ctx, (cfg) => { ((cfg.hooks ??= {})[at] ??= []).push({ run: a.join(" "), ...(f.match ? { match: String(f.match) } : {}) }); }, scope);
+        const off = scope === "workspace" && !ctx.layers?.trusted;
+        return console.log(`added to ${at}${off ? c.y("\nIt does not run yet, because this project is not trusted. Allow it with: meelin trust") : ""}`);
+      }
+      if (sub === "rm") { saveConfig(ctx, (cfg) => { const l = cfg.hooks?.[at]; if (!l?.[+a[0] - 1]) throw new Error(`there is no hook ${at} ${a[0]} in the ${scope} settings`); l.splice(+a[0] - 1, 1); }, scope); return console.log("removed"); }
+      return console.log(HOOK_POINTS.flatMap((p) => (ctx.config.hooks[p] ?? []).map((h, i) => `${p.padEnd(13)} ${i + 1}  ${h.run} ${c.d(h.match ? `for ${h.match}` : "")}`)).join("\n") || `no hooks. Points: ${HOOK_POINTS.join(", ")}\nAdd one: meelin hooks add beforeFinish "bun run lint"`);
+    }
     case "graph": {
       const { graphQuery } = await import("./codegraph");
       const ops = ["callers", "callees", "impact", "deps", "defs", "unused"];
@@ -529,7 +726,11 @@ async function main() {
       if (pos[0] === "keep") { moveSkill(ctx, pos[1], home(pos[2])); return console.log(`${pos[1]} is now kept in ${pos[2] === "global" ? "your Meelin home, for every workspace" : "this repo"}`); }
       return console.log(listSkills(ctx).map((s) => `${s.name.padEnd(28)} v${s.version} ${s.status.padEnd(8)} ${(s.home ?? "").padEnd(9)} ${s.description}`).join("\n") || "no skills");
     case "trace": {
-      if (pos[0] === "stats" || !pos[0]) return console.log(JSON.stringify(trajectoryStats(ctx), null, 2));
+      if (!pos[0]) {
+        const l = openDb(ctx).query("SELECT id, role, status, prompt, started_at t, coalesce(ended_at, unixepoch())-started_at s, tokens_in+tokens_out n FROM sessions ORDER BY id DESC LIMIT 20").all() as any[];
+        return console.log(l.map((x) => `${String(x.id).padStart(4)} ${x.status === "ok" ? c.g("✓") : x.status === "error" ? c.r("✗") : c.y("…")} ${c.d(day(x.t).padEnd(22))} ${x.role.padEnd(9)} ${x.prompt.replace(/\s+/g, " ").slice(0, 60)} ${c.d(`${x.s} s · ${x.n} tokens`)}`).join("\n") + (l.length ? c.d("\nOne in detail: meelin trace <number>") : "no sessions yet"));
+      }
+      if (pos[0] === "stats") return console.log(JSON.stringify(trajectoryStats(ctx), null, 2));
       for (const s of sessionTrace(ctx, +pos[0])) console.log(`${String(s.ms ?? "?").padStart(6)}ms ${s.ok === 0 ? c.r("✗") : c.g("✓")} ${s.name.padEnd(22)} ${c.d(JSON.stringify(s.attrs).slice(0, 120))}`);
       return;
     }
@@ -704,7 +905,7 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(c.r(`error: ${e?.message ?? e}`)); process.exit(1); });
+main().catch((e) => { console.error(c.r(`error: ${e?.message ?? e}`)); process.exit(1); }).finally(stopServers); // a language server left running would keep this program open
 
 
 /* ------------------------------------------------------------------ meelin mcp … (client registry) */

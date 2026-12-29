@@ -6,20 +6,20 @@ import { StreamError, anthropicBuilder, openAIBuilder, readEvents, type Builder,
 export interface ToolCall { id: string; name: string; args: any; invalid?: string }
 export type Msg =
   | { role: "system"; content: string }
-  | { role: "user"; content: string; images?: string[] /* base64 PNG */ }
+  | { role: "user"; content: string; images?: string[] /* base64 */; pictures?: string[] /* names of those kept, see picture.ts */ }
   | { role: "assistant"; content: string; tool_calls?: ToolCall[] }
   | { role: "tool"; content: string; tool_call_id: string; name?: string };
 
 export interface ToolSpec { name: string; description: string; parameters: any }
 /** usage.in counts ALL prompt tokens; cached ⊆ in were served from the provider's prompt cache (cheaper); cacheWrite = tokens newly cached. */
-export interface ChatResult { text: string; toolCalls: ToolCall[]; usage: { in: number; out: number; cached?: number; cacheWrite?: number }; stop: string }
+export interface ChatResult { text: string; toolCalls: ToolCall[]; usage: { in: number; out: number; cached?: number; cacheWrite?: number }; stop: string; /** Dollars, when the price is known. */ cost?: number | null; /** The model that answered, when it was a backup. */ by?: string }
 
-export interface ModelRef { provider: string; model: string; cfg: ProviderConfig }
+export interface ModelRef { provider: string; model: string; cfg: ProviderConfig; /** Whose spending this counts as. */ ctx?: Ctx; backup?: string[] }
 
 export function resolveModel(ctx: Ctx, role: Role = "default"): ModelRef {
   const ref = ctx.config.models[role] ?? ctx.config.models.default;
   if (!ref) throw new Error(`No model configured for role "${role}"`);
-  return parseRef(ctx, ref);
+  return { ...parseRef(ctx, ref), backup: ctx.config.agent.backup };
 }
 
 /** "provider/model" → provider settings. Only the first "/" splits: openrouter/vendor/model is fine. */
@@ -27,7 +27,7 @@ export function parseRef(ctx: Ctx, ref: string): ModelRef {
   const i = String(ref ?? "").indexOf("/");
   if (i < 1 || i === ref.length - 1) throw new Error(`Model must look like provider/model (got "${ref ?? ""}"), e.g. ollama/qwen3-coder`);
   const provider = ref.slice(0, i);
-  return { provider, model: ref.slice(i + 1), cfg: providerConfig(ctx, provider) };
+  return { provider, model: ref.slice(i + 1), cfg: providerConfig(ctx, provider), ctx };
 }
 
 export function providerConfig(ctx: Ctx, name: string): ProviderConfig {
@@ -71,7 +71,7 @@ export function url(cfg: ProviderConfig, path: string): string {
 /** Longest we wait for one reply. Local models can think for many minutes; Bun's own limit is 5. */
 const CALL_TIMEOUT_MS = (Number(process.env.MEELIN_LLM_TIMEOUT_S) || 1800) * 1000;
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 interface PostOpts {
   retries?: number;
@@ -154,6 +154,9 @@ async function postOpenAI(m: ModelRef, body: any, opts: PostOpts): Promise<any> 
 const claudeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, "_") || "call";
 const mistralId = (id: string) => (/^[a-zA-Z0-9]{9}$/.test(id) ? id : Bun.hash(id).toString(36).padStart(9, "0").slice(-9));
 
+/** Images travel as bare base64; the first bytes say what they are. */
+export const imageType = (b64: string) => (b64.startsWith("/9j/") ? "image/jpeg" : b64.startsWith("R0lG") ? "image/gif" : b64.startsWith("UklG") ? "image/webp" : "image/png");
+
 const cutOff = "the arguments were cut off at the output limit. Send a smaller call (e.g. write the file in parts)";
 function toolArgs(raw: any, truncated: boolean): Pick<ToolCall, "args" | "invalid"> {
   if (raw && typeof raw === "object") return { args: raw };
@@ -173,7 +176,7 @@ async function chatOpenAI(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: Cha
       };
     if (x.role === "tool") return { role: "tool", tool_call_id: fix(x.tool_call_id), content: x.content };
     if (x.role === "user" && x.images?.length)
-      return { role: "user", content: [{ type: "text", text: x.content }, ...x.images.map((b) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${b}` } }))] };
+      return { role: "user", content: [{ type: "text", text: x.content }, ...x.images.map((b) => ({ type: "image_url", image_url: { url: `data:${imageType(b)};base64,${b}` } }))] };
     return { role: x.role, content: x.content };
   });
   const body: any = { model: m.model, messages, max_tokens: opts.maxTokens ?? 8192 };
@@ -183,7 +186,7 @@ async function chatOpenAI(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: Cha
   // OpenAI caches prompt prefixes ≥1024 tokens automatically; a stable per-session key improves hit rates.
   if (opts.cacheKey && /api\.openai\.com/.test(m.cfg.baseUrl)) body.prompt_cache_key = opts.cacheKey;
   if (opts.onDelta) { body.stream = true; body.stream_options = { include_usage: true }; }
-  const data = await postOpenAI(m, body, { signal: opts.signal, stream: opts.onDelta && { on: opts.onDelta, build: openAIBuilder } });
+  const data = await postOpenAI(m, body, { signal: opts.signal, retries: opts.retries, stream: opts.onDelta && { on: opts.onDelta, build: openAIBuilder } });
   const choice = data.choices?.[0] ?? {};
   const msg = choice.message ?? {};
   return {
@@ -211,7 +214,7 @@ async function chatAnthropic(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: 
       for (const c of x.tool_calls ?? []) content.push({ type: "tool_use", id: claudeId(c.id), name: c.name, input: c.args ?? {} });
       out.push({ role: "assistant", content: content.length ? content : [{ type: "text", text: "(empty)" }] });
     } else if (x.images?.length) {
-      out.push({ role: "user", content: [...x.images.map((b) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: b } })), { type: "text", text: x.content }] });
+      out.push({ role: "user", content: [...x.images.map((b) => ({ type: "image", source: { type: "base64", media_type: imageType(b), data: b } })), { type: "text", text: x.content }] });
     } else out.push({ role: "user", content: x.content });
   }
   // Prompt caching. Breakpoints (max 4): tools, system, and the newest message — so every agent step re-reads the
@@ -234,7 +237,7 @@ async function chatAnthropic(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: 
     body.tools[body.tools.length - 1].cache_control = { type: "ephemeral" };
   }
   if (opts.onDelta) body.stream = true;
-  const how: PostOpts = { signal: opts.signal, stream: opts.onDelta && { on: opts.onDelta, build: anthropicBuilder } };
+  const how: PostOpts = { signal: opts.signal, retries: opts.retries, stream: opts.onDelta && { on: opts.onDelta, build: anthropicBuilder } };
   let data: any;
   if (vertex) {
     // Claude on Vertex: model in URL, anthropic_version in body, OAuth bearer token.
@@ -252,7 +255,7 @@ async function chatAnthropic(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: 
   return { text, toolCalls, usage: { in: (u.input_tokens ?? 0) + cached + cacheWrite, out: u.output_tokens ?? 0, cached, cacheWrite }, stop: data.stop_reason ?? "" };
 }
 
-export interface ChatOpts { maxTokens?: number; temperature?: number; json?: boolean; cacheKey?: string; signal?: AbortSignal; /** Ask for a streamed reply and report it piece by piece. The result is the same. */ onDelta?: OnDelta }
+export interface ChatOpts { maxTokens?: number; temperature?: number; json?: boolean; cacheKey?: string; signal?: AbortSignal; /** Ask for a streamed reply and report it piece by piece. The result is the same. */ onDelta?: OnDelta; /** Fewer tries: another model is waiting. */ retries?: number; /** Another model takes over. */ onBackup?: (from: string, to: string, why: string) => void }
 
 export type ChatFn = (m: ModelRef, msgs: Msg[], tools?: ToolSpec[], opts?: ChatOpts) => Promise<ChatResult>;
 
@@ -260,7 +263,37 @@ let override: ChatFn | null = null;
 /** Test hook: replace the network layer with a scripted model. */
 export function setChatOverride(fn: ChatFn | null) { override = fn; }
 
+/** Models that failed a moment ago: the backup answers at once instead of waiting for the same failure again. */
+const down = new Map<string, number>();
+const REST_MS = 5 * 60_000;
+export const forgetDown = () => down.clear();
+/** Worth asking another model: overloaded, unreachable, out of credit, key refused. Not: a request that is wrong anywhere. */
+const elsewhere = (e: any) => (e instanceof HttpError ? e.status >= 500 || [401, 402, 403, 404, 408, 429].includes(e.status) : /^(Cannot reach|No reply from|Connection to)/.test(String(e?.message)));
+
 export async function chat(m: ModelRef, msgs: Msg[], tools: ToolSpec[] = [], opts: ChatOpts = {}): Promise<ChatResult> {
+  const { ctx } = m, refs = [m];
+  if (ctx) for (const b of m.backup ?? []) if (b !== `${m.provider}/${m.model}`) refs.push(parseRef(ctx, b));
+  const name = (r: ModelRef) => `${r.provider}/${r.model}`, ready = refs.filter((r) => Date.now() - (down.get(name(r)) ?? 0) > REST_MS);
+  const order = ready.length ? ready : refs;
+  const { beforeCall, afterCall } = await import("./spend");
+  for (const [i, r] of order.entries()) {
+    if (ctx) beforeCall(ctx);
+    try {
+      const out = await ask(r, msgs, tools, i < order.length - 1 ? { ...opts, retries: opts.retries ?? 1 } : opts);
+      if (ctx) out.cost = afterCall(ctx, r, out.usage);
+      if (r !== m) out.by = name(r);
+      return out;
+    } catch (e: any) {
+      if (opts.signal?.aborted || i === order.length - 1 || !elsewhere(e)) throw e;
+      down.set(name(r), Date.now());
+      opts.onDelta?.({ kind: "restart" });
+      opts.onBackup?.(name(r), name(order[i + 1]), String(e.message).slice(0, 200));
+    }
+  }
+  throw new Error("no model to ask");
+}
+
+async function ask(m: ModelRef, msgs: Msg[], tools: ToolSpec[], opts: ChatOpts): Promise<ChatResult> {
   if (override) return override(m, msgs, tools, opts);
   if (m.cfg.kind === "anthropic") return chatAnthropic(m, msgs, tools, opts);
   if (m.cfg.kind === "vertex-anthropic") return chatAnthropic(m, msgs, tools, opts, true);

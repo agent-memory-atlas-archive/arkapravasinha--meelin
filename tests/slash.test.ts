@@ -28,7 +28,7 @@ test("the chat keeps its own commands, reports unknown ones, and leaves messages
 
 test("typing / lists everything, and more letters narrow it", () => {
   expect(matching("/")).toHaveLength(SLASH.length);
-  expect(matching("/do").map((s) => s.name)).toEqual(["doctor"]);
+  expect(matching("/doc").map((s) => s.name)).toEqual(["doctor"]);
   expect(matching("/conf").map((s) => s.name)).toEqual(["settings"]);
   expect(matching("/model x")).toEqual([]);
   expect(matching("hello")).toEqual([]);
@@ -38,6 +38,20 @@ test("typing / lists everything, and more letters narrow it", () => {
 test("every command that is offered exists", () => {
   const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8");
   for (const s of SLASH) if (s.cli) expect(cli).toContain(`case "${s.cli[0]}"`);
+});
+
+test("everything Meelin can do is within reach of the terminal chat", () => {
+  const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8"), main = cli.slice(cli.indexOf("async function main("), cli.indexOf("async function mcpCli"));
+  const all = [...main.matchAll(/^    case "([\w-]+)"/gm)].map((m) => m[1]), offered = new Set(SLASH.flatMap((s) => [s.name, s.cli?.[0]]));
+  // What makes no sense inside a chat, and why.
+  const not: Record<string, string> = { chat: "this is it", run: "a message does that", init: "same as setup", acp: "for editors", bench: "for the people who build Meelin", eval: "for the people who build Meelin", job: "same as jobs" };
+  expect(all.length).toBeGreaterThan(35);
+  expect(all.filter((n) => !offered.has(n) && !not[n])).toEqual([]);
+  // Each page of the dashboard has a command as well.
+  const html = readFileSync(join(import.meta.dir, "../web/index.html"), "utf8"), at = html.indexOf("const PAGES"), pages = [...html.slice(at, html.indexOf("const DESC", at)).matchAll(/\["([a-z]+)","[A-Z]/g)].map((m) => m[1]);
+  const page: Record<string, string> = { home: "status", board: "tasks", jobs: "jobs", chat: "chats", specs: "spec", loops: "loop", approvals: "approvals", brain: "memory", search: "search", learning: "learn", forge: "tools", traces: "trace", commands: "help", settings: "settings" };
+  expect(pages.length).toBeGreaterThan(10);
+  for (const p of pages) expect(SLASH.map((s) => s.name)).toContain(page[p]);
 });
 
 test("the chat runs them without asking a model", () => {
