@@ -94,13 +94,24 @@ export function shellArgv(cmd: string): string[] {
 
 export async function runShell(cmd: string, cwd: string, timeoutMs = 120_000, extraEnv: Record<string, string> = {}, signal?: AbortSignal) {
   const proc = Bun.spawn(shellArgv(cmd), { cwd, env: { ...scrubbedEnv(), ...extraEnv }, stdout: "pipe", stderr: "pipe" });
-  const kill = () => killTree(proc.pid);
+  const text = ["", ""], readers = [proc.stdout, proc.stderr].map((s) => s.getReader());
+  const reading = Promise.all(readers.map(async (r, i) => {
+    const dec = new TextDecoder();
+    for (let x = await r.read(); !x.done; x = await r.read()) text[i] += dec.decode(x.value, { stream: true });
+    text[i] += dec.decode();
+  }));
+  // Something that escaped the stop can keep the output open. Do not wait for it.
+  let giveUp!: () => void;
+  const stopped = new Promise<void>((done) => { giveUp = done; });
+  const kill = () => { killTree(proc.pid); proc.kill(); setTimeout(giveUp, 2000); };
   const timer = setTimeout(kill, timeoutMs);
   signal?.addEventListener("abort", kill, { once: true });
-  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-  const code = await proc.exited;
+  await Promise.race([reading, stopped]);
+  const code = await Promise.race([proc.exited, stopped.then(() => proc.exitCode ?? 143)]);
   clearTimeout(timer);
   signal?.removeEventListener("abort", kill);
+  for (const r of readers) r.cancel().catch(() => {});
+  const [out, err] = text;
   return { code, out, err };
 }
 

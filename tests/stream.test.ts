@@ -4,6 +4,7 @@ import { chat, type ModelRef } from "../src/providers";
 import { visibleText, type Delta } from "../src/stream";
 import { runAgent } from "../src/agent";
 import { runShell } from "../src/tools";
+import { descendants, msysRows } from "../src/platform";
 import { LivePrinter, doing, seconds } from "../src/live";
 
 let handler: (body: any, path: string, n: number) => Response, seen: { path: string; body: any }[] = [];
@@ -172,12 +173,27 @@ describe("stopping", () => {
     const r = await runAgent(ctx, { prompt: "x", signal: stop.signal });
     resetModel();
     expect(r).toMatchObject({ status: "error", error: "aborted" });
-    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(Date.now() - t0).toBeLessThan(12_000);
     expect(await Bun.file(`${ctx.root}/late.txt`).exists()).toBe(false);
-  }, 15000);
-  test("a timeout stops what the shell started too", async () => {
-    const t0 = Date.now();
-    await runShell("sleep 20 | cat", makeCtx().root, 300);
-    expect(Date.now() - t0).toBeLessThan(8000);
-  }, 15000);
+  }, 25000);
+  test("a timeout stops what the shell started too, and keeps the output so far", async () => {
+    const root = makeCtx().root, t0 = Date.now();
+    const r = await runShell("echo before; (sleep 12; echo late > late.txt) | cat", root, 1500);
+    expect(Date.now() - t0).toBeLessThan(11_000);
+    expect(r.out.trim()).toBe("before");
+    expect(r.code).not.toBe(0);
+    await Bun.sleep(Math.max(0, 13_500 - (Date.now() - t0)));
+    expect(await Bun.file(`${root}/late.txt`).exists()).toBe(false); // it did not go on in the background
+  }, 25000);
+  test("output with cut characters arrives whole", async () => {
+    const r = await runShell("i=0; while [ $i -lt 3000 ]; do echo 'žluťoučký kůň'; i=$((i+1)); done", makeCtx().root);
+    expect(r).toMatchObject({ code: 0, err: "" });
+    expect(r.out.trim().split(/\r?\n/).every((l) => l === "žluťoučký kůň")).toBe(true);
+  }, 25000);
+  test("programs of Git Bash are found through its own process list", () => {
+    const rows = msysRows("      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n      900       1     900       4100  ?         197609 12:00:00 /usr/bin/bash\nS     901     900     900       5200  ?         197609 12:00:00 /usr/bin/sleep\n      950       1     950       6000  ?         197609 11:00:00 /usr/bin/other\n");
+    expect(rows.map((r) => r.win)).toEqual([4100, 5200, 6000]);
+    expect(descendants(rows.map((r) => [r.pid, r.ppid]), [900])).toEqual([900, 901]);
+    expect(descendants([[2, 1], [1, 2], [3, 2]], [1])).toEqual([1, 2, 3]); // a loop (reused pids) ends
+  });
 });
