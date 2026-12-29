@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCtx } from "./helpers";
 import { forgeTool, forgedTools, listForged, listSkills, moveSkill, moveTool, proposeSkill, rollbackTool, sandboxAvailable, setSkillStatus, setToolStatus, toolSource } from "../src/forge";
@@ -12,6 +13,11 @@ import { newer, updatePlan } from "../src/update";
 const tool = (name: string, says: string, capabilities: any[] = ["read"]) => ({ name, description: "Prints a fixed word for the test", language: "sh" as const, capabilities, parameters: { type: "object", properties: {} }, code: `echo ${says}`, examples: [{ args: {}, expect_contains: says }] });
 const run = async (ctx: any, name: string) => (await (await allTools(ctx)).get(name)!.run({}, { ctx, cwd: ctx.root, active: new Set(), role: "coder" } as any)).trim();
 const live = (ctx: any) => forgedTools(ctx).map((t) => t.spec.name);
+
+// The test files share one process and one home. These tests leave global tools and skills behind, so they get their own.
+const sharedHome = process.env.MEELIN_HOME;
+beforeAll(() => { process.env.MEELIN_HOME = mkdtempSync(join(tmpdir(), "meelin-toolhome-")); });
+afterAll(() => { process.env.MEELIN_HOME = sharedHome; });
 
 describe.skipIf(!sandboxAvailable())("a tool stays with its owner", () => {
   test("a new version waits next to the approved one, which keeps working; rejecting drops only the new one", async () => {

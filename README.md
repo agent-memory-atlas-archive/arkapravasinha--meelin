@@ -122,7 +122,7 @@ The Forge page in the dashboard has the same controls.
 ## Features
 
 ```
-meelin                                 # chat in this project
+meelin                                 # chat in this project; type / for commands such as /doctor and /settings
 meelin run "fix the flaky test"        # one task
 meelin serve                           # the dashboard; --global shows all your projects
 meelin task add "…" --todo             # a card on the board, for agents to pick up

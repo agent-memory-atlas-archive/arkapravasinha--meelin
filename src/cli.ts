@@ -22,6 +22,7 @@ import { sessionTrace, trajectoryStats, analyzeTrajectories } from "./trace";
 import { runSuite } from "./eval";
 import { sandboxAvailable } from "./forge";
 import { WINDOWS, gitBash } from "./platform";
+import { SLASH, complete, matching, parseSlash, slashLine, slashMenu } from "./slash";
 
 import pkg from "../package.json";
 const VERSION = pkg.version;
@@ -72,7 +73,7 @@ ${c.b("Providers")}
   meelin providers rm <name>                  providers are saved for you (all workspaces); --workspace for this repo only
   meelin providers test [provider/model]      meelin models <provider>
   meelin use <provider/model>                 switch every role · use <role> <provider/model> for one · use embedder off
-  (in chat: /model <provider/model> switches this conversation)
+  (in chat: /model <provider/model> switches this conversation, / lists all commands)
 
 ${c.b("Integrations")}
   meelin mcp                      MCP server on stdio (claude mcp add meelin -- meelin mcp)
@@ -136,33 +137,70 @@ function printer() {
   };
 }
 
+/** Run one of Meelin's own commands from the chat, with the terminal to itself. Ctrl-C stops the command, not the chat. */
+async function runOwn(args: string[], cwd: string) {
+  const stay = () => {};
+  process.on("SIGINT", stay);
+  try { await Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), ...args], { cwd, stdio: [process.stdin.isTTY ? "inherit" : "ignore", "inherit", "inherit"] }).exited; }
+  finally { process.off("SIGINT", stay); }
+}
+
 async function chatRepl(ctx: Ctx, role: string) {
-  console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · /exit /clear /role <r> /model [provider/model]`)}`);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${ctx.config.models[role as "default"] ?? ctx.config.models.default} · type / for commands`)}`);
+  const rl = createInterface({ input: process.stdin, output: process.stdout, completer: complete });
+  const stopMenu = slashMenu(rl, process.stdin, process.stdout, c.d);
+  const chosen: Partial<Record<Role, string>> = {}; // models picked with /model: this chat only
+  // Piped lines wait their turn. In a terminal, what is typed while something else runs is not for the chat (an approval's "y").
+  const waiting: string[] = [];
+  let next: ((line: string | null) => void) | null = null, closed = false;
+  rl.on("line", (l) => { if (next) { next(l); next = null; } else if (!process.stdin.isTTY) waiting.push(l); });
+  rl.on("close", () => { closed = true; next?.(null); });
+  const read = () => {
+    console.log();
+    if (waiting.length) return Promise.resolve(waiting.shift()!);
+    if (closed) return Promise.resolve(null);
+    return new Promise<string | null>((done) => { next = done; rl.setPrompt(c.cy("› ")); rl.prompt(); });
+  };
   let history: any[] = [];
   while (true) {
-    const q = (await rl.question(c.cy("\n› "))).trim();
+    const line = await read();
+    if (line === null) break; // Ctrl-D, or the end of piped input
+    const q = line.trim();
     if (!q) continue;
-    if (q === "/exit" || q === "/quit") break;
-    if (q === "/clear") { history = []; console.log(c.d("cleared")); continue; }
-    if (q.startsWith("/role ")) {
-      const r = q.slice(6).trim();
-      if ((CHAT_ROLES as string[]).includes(r)) role = r; else console.log(c.r(`roles: ${CHAT_ROLES.join(", ")}`));
-      console.log(c.d(`role: ${role}`)); continue;
-    }
-    if (q === "/model" || q.startsWith("/model ")) {
-      // This chat only; the conversation carries over to the new model. `meelin use` makes it permanent.
-      const ref = q.slice(6).trim();
-      try { if (ref) { parseRef(ctx, ref); ctx.config.models[role as Role] = ref; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); }
-      catch (e: any) { console.log(c.r(e.message)); }
+    const slash = parseSlash(q);
+    if (slash?.name === "exit") break;
+    if (slash?.run) {
+      if (!closed) rl.pause();
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      await runOwn(slash.run, ctx.root);
+      if (process.stdin.isTTY) process.stdin.setRawMode(true);
+      if (!closed) rl.resume();
+      try { reloadCtx(ctx); Object.assign(ctx.config.models, chosen); } catch (e: any) { console.log(c.r(e.message)); } // the command may have changed settings
       continue;
     }
-    rl.pause();
+    if (slash) {
+      const { name, rest } = slash;
+      if (name === "help") console.log(SLASH.map((s) => `  ${slashLine(s).padEnd(34)} ${c.d(s.desc)}`).join("\n") + c.d("\n\n  All commands, outside the chat: meelin help"));
+      else if (name === "clear") { history = []; console.log(c.d("cleared")); }
+      else if (name === "role") {
+        if ((CHAT_ROLES as string[]).includes(rest)) role = rest; else console.log(`roles: ${CHAT_ROLES.join(", ")}`);
+        console.log(c.d(`role: ${role}`));
+      } else if (name === "model") { // the conversation carries over to the new model. `/use` makes it permanent
+        try { if (rest) { parseRef(ctx, rest); ctx.config.models[role as Role] = chosen[role as Role] = rest; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); }
+        catch (e: any) { console.log(c.r(e.message)); }
+      } else {
+        const near = [name, name.slice(0, 3), name.slice(0, 2)].map((n) => matching(`/${n}`)).find((l) => l.length)?.map((s) => `/${s.name}`) ?? [];
+        console.log(c.y(`There is no /${name} here.`) + c.d(near.length ? ` Did you mean ${near.slice(0, 3).join(", ")}?` : " /help lists the commands."));
+      }
+      continue;
+    }
+    if (!closed) rl.pause();
     const r = await runAgent(ctx, { prompt: q, role: role as any, history, onEvent: printer(), ask: confirmTty });
-    rl.resume();
+    if (!closed) rl.resume();
     history = r.messages.slice(1).filter((m) => m.role !== "system");
     reflectPending(ctx).catch(() => {});
   }
+  stopMenu();
   rl.close();
 }
 

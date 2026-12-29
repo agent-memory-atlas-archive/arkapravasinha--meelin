@@ -6,7 +6,7 @@ export const COMMANDS: Command[] = [
   { group: "Start", cmd: "meelin doctor", desc: "Check runtime, models, sandbox, git and connectors" },
   { group: "Start", cmd: "meelin serve", desc: "Dashboard, agent workers and background learning (AG-UI at /agui)", example: "meelin serve --port 7777 --no-open" },
   { group: "Start", cmd: "meelin update [--check]", desc: "Update Meelin. Your tools, skills, memories and settings stay as they are" },
-  { group: "Work", cmd: "meelin", desc: "Interactive chat in this repo (/role, /clear, /exit)" },
+  { group: "Work", cmd: "meelin", desc: "Interactive chat in this repo. Type / for its commands: /doctor, /settings, /model, /tools and more" },
   { group: "Work", cmd: "meelin run \"<prompt>\"", desc: "One-shot agent run", example: "meelin run \"fix the flaky auth test\" --role coder" },
   { group: "Work", cmd: "meelin task add \"<title>\"", desc: "Create a board card (--todo starts agents, --body, --p 0-3)", example: "meelin task add \"Add rate limiting\" --todo --p 1" },
   { group: "Work", cmd: "meelin task ls [status]", desc: "List board cards" },
