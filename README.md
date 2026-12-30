@@ -405,6 +405,10 @@ bun test
 
 More to read: [how it is built](docs/ARCHITECTURE.md) · [benchmark](docs/BENCHMARK.md) · [scoring rubric](docs/RUBRIC.md) · [releases](docs/RELEASING.md) · [changelog](CHANGELOG.md)
 
+## Say hello
+
+Using Meelin, or just trying it? [Tell us in Discussions](https://github.com/arkapravasinha/meelin/discussions): what you use it for, which model you run, and what got in your way. Meelin does not report back who uses it, so this is how we find out.
+
 ## License
 
 [MIT](LICENSE)
