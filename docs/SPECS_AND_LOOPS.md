@@ -6,6 +6,10 @@ Both work inside the chat too, as `/loop` and `/spec`. The chat then knows what 
 
 ## Loops
 
+![Demo. In the chat, /loop with bun test as its goal fixes one file per round until the tests pass](images/demo-loop.gif)
+
+[Play as a video](images/demo-loop.mp4)
+
 ```
 meelin loop "Make every test pass" --until "bun test"
 meelin loop "Bring coverage of src/auth to 90%" --until "bun run coverage:check" --max 8 --budget 2
@@ -26,6 +30,10 @@ A loop ends when
 Without `--until`, a reviewer reads the work after each round and decides. A command is the better judge: use one if you can. Agents are told not to weaken the check, and Meelin lists test files that were changed on the way, so that you can look.
 
 ## Specs
+
+![Demo. One sentence about a voucher code becomes a spec. The user approves it, agents build it, and a reviewer marks each requirement as met](images/demo-spec.gif)
+
+[Play as a video](images/demo-spec.mp4)
 
 ```
 meelin spec new "Shoppers can use a voucher code"

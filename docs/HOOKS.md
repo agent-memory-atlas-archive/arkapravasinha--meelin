@@ -2,6 +2,10 @@
 
 Your own commands, run at fixed points while an agent works. Use them for rules that must always hold: a linter before "done", no commits on Fridays, a line in a log.
 
+![Demo. A hook keeps the folder legacy/ frozen. The agent is stopped, reads why, and puts the new code in src/ with a test](images/demo-hooks.gif)
+
+[Play as a video](images/demo-hooks.mp4)
+
 ```
 meelin hooks add beforeFinish "bun run lint"
 meelin hooks add beforeTool "bun scripts/check-commit.ts" --match "bash:*git commit*"

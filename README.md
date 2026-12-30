@@ -6,9 +6,7 @@
 
 *A real recording with a local model; waiting time is shortened. Without the memory, the same model wrote `throw new TypeError(…)`.*
 
-New: [work in rounds until a command passes](#loops-specs-and-hooks) · [from a sentence to a checked feature](#loops-specs-and-hooks) · [your own rules as hooks](#loops-specs-and-hooks) · [paste a picture, undo a change](#pictures-and-undo)
-
-More demos, 20 seconds each: [it builds its own tool](#it-improves-itself) · [agents work through a board](#features) · [jobs run on a schedule](#jobs) · [risky steps wait for you](#safety)
+**[Watch all 13 demos](docs/DEMOS.md)**, 20 to 30 seconds each: [work in rounds until a command passes](#loops-specs-and-hooks) · [from a sentence to a checked feature](#loops-specs-and-hooks) · [plan first, then steer](#in-the-terminal) · [paste a picture, undo a change](#pictures-and-undo) · [helpers side by side](#helpers-side-by-side) · [it builds its own tool](#it-improves-itself) · [jobs on a schedule](#jobs) · [risky steps wait for you](#safety)
 
 ```
 npm install -g meelin
@@ -171,6 +169,12 @@ meelin work                            # let agents work through the board
 | **Notifications** | Desktop, or your phone through ntfy |
 | **Open protocols** | [AG-UI](https://docs.ag-ui.com) event stream, traces as OpenTelemetry |
 
+### In the terminal
+
+Type `/` for commands and `@` for files. `/plan` shows what would change before anything does, and you can add a word while the agent works.
+
+![Demo. /plan with a file named by @ leads to a plan and open questions. The user says yes, types one more wish while the agent works, and it adds that test. All tests pass](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-chat.gif)
+
 ### Loops, specs and hooks
 
 **Loop:** one goal, round after round, until your command passes. [More](docs/SPECS_AND_LOOPS.md#loops)
@@ -189,7 +193,21 @@ meelin work                            # let agents work through the board
 
 ![Demo. In the terminal chat, a picture of a cart with a wrong total is added with @ and drawn in the terminal. Meelin finds the bug in the code and fixes it, and /undo takes the change back](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-picture.gif)
 
-The details:
+### Helpers side by side
+
+Ask for parallel helpers, or let the agent decide. Each one has its own context, and the agent you talk to puts the answers together.
+
+![Demo. Asked for three helpers, Meelin starts three at the same time. Each writes tests for one file. Meelin then runs all tests, and they pass](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-parallel.gif)
+
+### Know before you change
+
+![Demo. meelin graph lists the three functions and the test that call total, then the files and tests a change would touch, then the one function that nothing uses](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-graph.gif)
+
+### An AGENTS.md that stays true
+
+![Demo. meelin agents init writes AGENTS.md from the code and asks before saving. The user adds a rule that names a file and renames that file later. meelin agents check reports that the file does not exist](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-agents.gif)
+
+### The details
 
 <details>
 <summary><b>Terminal chat</b></summary>
