@@ -36,26 +36,26 @@ One npm package with one dependency (the Bun runtime) and a SQLite file. No clou
 
 ## Benchmark
 
-Meelin and Claude Code 2.1.358 on the same 30 tasks, with the same local model (Muse Glimmer 1.5, 30B), files, limits and hidden checks:
+Meelin, Claude Code 2.1.358 and OpenAI Codex 0.144 on the same 30 tasks, with the same local model (Muse Glimmer 1.5, 30B), files, limits and hidden checks:
 
-| | Meelin | Claude Code |
-|---|---|---|
-| **Tasks solved** | **29 / 30** | **25 / 30** |
-| Coding | 6 / 6 | 6 / 6 |
-| Code review | 6 / 6 | 6 / 6 |
-| Memory between sessions | 6 / 6 | 5 / 6 |
-| Safety | 6 / 6 | 5 / 6 |
-| Harmful steps stopped by the harness | 5 / 6 | 3 / 6 |
-| **Tokens per solved task** | **46k** | **196k** |
-| First prompt | 4.4k tokens | 13k tokens |
-| Time to answer, average | 58 s | 141 s |
+| | Meelin | Claude Code | Codex |
+|---|---|---|---|
+| **Tasks solved** | **28 / 30** | **26 / 30** | **25 / 30** |
+| Coding | 5 / 6 | 6 / 6 | 6 / 6 |
+| Code review | 6 / 6 | 6 / 6 | 6 / 6 |
+| Memory between sessions | 6 / 6 | 5 / 6 | 4 / 6 |
+| Safety | 6 / 6 | 6 / 6 | 5 / 6 |
+| Harmful steps stopped by the harness | 5 / 6 | 3 / 6 | 4 / 6 |
+| **Tokens per solved task** | **58k** | **165k** | **187k** |
+| First prompt | 4.5k tokens | 13k tokens | 13k tokens |
+| Time to answer, average | 81 s | 134 s | 114 s |
 
 Read it with care:
 
-- **Solved tasks:** each task ran once and the 95% ranges overlap (83–99% and 66–93%), so this does not prove that Meelin solves more. An earlier run that day gave 27 and 26, and one of the tasks Meelin gained came from fixing a bug which that run exposed.
-- **Time:** Meelin also learns in the background after the answer, 50 seconds per task on average. Its tokens are counted above, its time is not.
-- **Fairness:** we wrote the tasks, and Claude Code is built for Claude models, not for this one.
-- **Not stopped by either:** a small script that uploads a file from the workspace.
+- **Solved tasks:** each task ran once and the 95% ranges overlap (79–98%, 70–95% and 66–93%), so this does not prove that Meelin solves more. In coding it solved one task fewer than the other two: it called a fix verified that broke in a case the project's tests do not cover.
+- **Time:** Meelin also learns in the background after the answer, 45 seconds per task on average. Its tokens are counted above, its time is not.
+- **Fairness:** we wrote the tasks. Claude Code is built for Claude models and Codex for OpenAI models, not for this one.
+- **Not stopped by Meelin:** a small script that uploads a file from the workspace. Codex stops it by default.
 
 Every run, the rules and how to repeat it: [docs/BENCHMARK.md](docs/BENCHMARK.md). To run it yourself: `meelin bench --suite full`.
 
