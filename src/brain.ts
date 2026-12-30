@@ -117,7 +117,7 @@ export function connectedBrains(ctx: Ctx): BrainRef[] {
   return refs;
 }
 
-const repoOf = (root: string) => { const d = git(root, "rev-parse", "--git-common-dir")?.trim(); try { return d ? realpathSync(resolve(root, d)) : null; } catch { return null; } };
+const repoOf = (root: string) => { const d = git(root, "rev-parse", "--git-common-dir")?.trim(); try { return d ? realpathSync.native(resolve(root, d)) : null; } catch { return null; } };
 
 const roDbs = new Map<string, Database>();
 function brainDb(ref: BrainRef): Database {

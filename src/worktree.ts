@@ -7,7 +7,8 @@ import { listTasks } from "./tasks";
 import { git, headOf } from "./place";
 
 export interface Tree { path: string; branch: string; commit: string; /** The original folder, which the others belong to. */ main: boolean; here: boolean; changed: number; /** The card an agent works on there. */ task?: number }
-const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+// The native one: on Windows it also turns short folder names (RUNNER~1) into the long ones that git prints.
+const real = (p: string) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
 
 export function listTrees(ctx: Ctx): Tree[] {
   const out = git(ctx.root, "worktree", "list", "--porcelain");
