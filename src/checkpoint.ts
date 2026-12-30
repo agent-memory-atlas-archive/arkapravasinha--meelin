@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ctx } from "./config";
 import { emit, openDb } from "./db";
-import { diffCommits, git, snapshot } from "./subagents";
+import { applyPatch, diffCommits, snapshot } from "./subagents";
 
 export interface Checkpoint { id: number; session_id: number; thread: string | null; prompt: string; before_commit: string; after_commit: string | null; undone: number; created_at: number }
 
@@ -50,7 +50,7 @@ export async function undo(ctx: Ctx, o: { id?: number; thread?: string; redo?: b
   try { d = await diffCommits(ctx.root, cp.before_commit, cp.after_commit!); }
   catch { throw new Error(`change #${cp.id} is too old: git has cleaned up its saved files`); }
   if (d.patch) {
-    try { await git(ctx.root, ["apply", ...(o.redo ? [] : ["-R"]), "--whitespace=nowarn", "-"], { input: d.patch }); }
+    try { await applyPatch(ctx.root, d.patch, d.files, o.redo ? [] : ["-R"]); }
     catch (e: any) { throw new Error(`Nothing was changed: these files were edited again since then. ${String(e.message).split("\n")[0].slice(0, 200)}`); }
   }
   db.query("UPDATE checkpoints SET undone=? WHERE id=?").run(o.redo ? 0 : 1, cp.id);

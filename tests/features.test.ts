@@ -105,7 +105,7 @@ test("@ offers files anywhere in a message", () => {
 test("a language server: old reports are dropped, requests of the server are answered, and it can be stopped", async () => {
   const ctx = makeCtx({ "a.zz": "bad here\n", "server.ts": `
     let buf = Buffer.alloc(0); const send = (m) => { const s = JSON.stringify({ jsonrpc: "2.0", ...m }); process.stdout.write("Content-Length: " + Buffer.byteLength(s) + "\\r\\n\\r\\n" + s); };
-    const report = (uri, version, text) => send({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: text.includes("bad") ? [{ range: { start: { line: 0, character: text.indexOf("bad") } }, severity: 1, message: "bad word" }] : [] } });
+    const report = (uri, version, text) => send({ method: "textDocument/publishDiagnostics", params: { uri: uri.replace("a.zz", "%61.zz"), version, diagnostics: text.includes("bad") ? [{ range: { start: { line: 0, character: text.indexOf("bad") } }, severity: 1, message: "bad word" }] : [] } });
     process.stdin.on("data", (d) => { buf = Buffer.concat([buf, d]); for (;;) { const at = buf.indexOf("\\r\\n\\r\\n"); if (at < 0) return; const n = +buf.subarray(0, at).toString().match(/\\d+/)[0]; if (buf.length < at + 4 + n) return; const m = JSON.parse(buf.subarray(at + 4, at + 4 + n)); buf = buf.subarray(at + 4 + n);
       if (m.method === "initialize") send({ id: m.id, result: { capabilities: {} } });
       if (m.method === "initialized") send({ id: 77, method: "workspace/configuration", params: { items: [{}] } });

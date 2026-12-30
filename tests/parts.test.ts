@@ -79,6 +79,14 @@ describe("hooks", () => {
 describe("undo", () => {
   const change = async (ctx: any, prompt: string, thread: string, text: string) => { const id = await beginCheckpoint(ctx, { sessionId: 1, thread, prompt }); writeFileSync(join(ctx.root, "a.txt"), text); await endCheckpoint(ctx, id!); return id!; };
   const read = (ctx: any) => readFileSync(join(ctx.root, "a.txt"), "utf8");
+  test("line ends stay as they were where git rewrites them, as on Windows", async () => {
+    const ctx = makeCtx({ "a.txt": "0\n" }); Bun.spawnSync(["git", "config", "core.autocrlf", "true"], { cwd: ctx.root });
+    await change(ctx, "one", "t", "1\n");
+    await undo(ctx, { thread: "t" }); expect(read(ctx)).toBe("0\n");
+    await undo(ctx, { thread: "t", redo: true }); expect(read(ctx)).toBe("1\n");
+    writeFileSync(join(ctx.root, "a.txt"), "1\r\n"); await change(ctx, "two", "t", "2\r\n");
+    await undo(ctx, { thread: "t" }); expect(read(ctx)).toBe("1\r\n");
+  });
   test("changes go back one at a time, in the chat they came from, and come again in order", async () => {
     const ctx = makeCtx({ "a.txt": "0\n" });
     await change(ctx, "one", "t", "1\n"); await change(ctx, "two", "t", "2\n");

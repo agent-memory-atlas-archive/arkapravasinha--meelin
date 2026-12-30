@@ -10,7 +10,7 @@
  * Kept small on purpose: no queue, no table, no process. A helper is a normal agent session (own trace, same permissions),
  * and helpers cannot start helpers. For work that should outlive the conversation, use board tasks (src/orchestrator.ts).
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { openDb } from "./db";
@@ -176,6 +176,14 @@ export async function runSubagents(env: ToolEnv, tasks: SubTask[]): Promise<stri
   }
 }
 
+/** `git apply`, all or nothing. Git for Windows writes \r\n by default, also into files that had \n; those get their line ends back. */
+export async function applyPatch(cwd: string, patch: string, files: string[], flags: string[] = []) {
+  const text = (f: string) => { try { const s = readFileSync(join(cwd, f), "latin1"); return s.includes("\0") ? "" : s; } catch { return ""; } };
+  const plain = patch.includes("\r") ? [] : files.filter((f) => { const s = text(f); return s.includes("\n") && !s.includes("\r\n"); });
+  await git(cwd, ["apply", ...flags, "--whitespace=nowarn", "-"], { input: patch });
+  for (const f of plain) { const s = text(f); if (s.includes("\r\n")) writeFileSync(join(cwd, f), s.replaceAll("\r\n", "\n"), "latin1"); }
+}
+
 /** Put one helper's patch into the workspace. `git apply` checks every hunk first and changes nothing if one fails. */
 async function land(env: ToolEnv, o: Outcome, i: number): Promise<string> {
   let why = "";
@@ -183,7 +191,7 @@ async function land(env: ToolEnv, o: Outcome, i: number): Promise<string> {
   else if (!o.ok) why = "the helper did not finish";
   else {
     try {
-      await git(env.cwd, ["apply", "--whitespace=nowarn", "-"], { input: o.patch });
+      await applyPatch(env.cwd, o.patch, o.files);
       for (const f of o.files) env.filesWritten.add(f);
       return `Changes applied to the workspace: ${o.files.join(", ")}`;
     } catch (e: any) { why = `it conflicts with the current files (${String(e.message).split("\n")[0].slice(0, 200)})`; }

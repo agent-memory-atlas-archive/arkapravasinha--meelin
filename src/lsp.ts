@@ -35,6 +35,9 @@ export interface Problem { path: string; line: number; col: number; severity: nu
 const servers = new Map<string, Promise<Client>>();
 const IDLE_MS = 10 * 60_000;
 
+/** One file, one name: servers may answer file:///c%3A/a.c for the file:///C:/a.c they were asked about. */
+const same = (uri: string) => { try { const p = fileURLToPath(uri); return WINDOWS ? p.toLowerCase() : p; } catch { return uri; } };
+
 class Client {
   private next = 1;
   private waiting = new Map<number, { done(v: any): void; fail(e: Error): void }>();
@@ -85,9 +88,9 @@ class Client {
   private got(m: any) {
     if (m.method && m.id != null) return this.write({ id: m.id, result: m.method === "workspace/configuration" ? (m.params?.items ?? []).map(() => null) : null });
     if (m.method === "textDocument/publishDiagnostics") {
-      const { uri, diagnostics, version } = m.params, doc = this.docs.get(uri);
+      const { diagnostics, version } = m.params, key = same(m.params.uri), doc = this.docs.get(key);
       if (version != null && doc && version < doc.version) return; // about the text before the last edit
-      this.problems.set(uri, diagnostics); this.news.get(uri)?.();
+      this.problems.set(key, diagnostics); this.news.get(key)?.();
       return;
     }
     const w = this.waiting.get(m.id);
@@ -109,27 +112,28 @@ class Client {
   }
   /** Tell the server what the file holds now. */
   sync(abs: string, id: string): { uri: string; text: string; changed: boolean } {
-    const uri = pathToFileURL(abs).href, text = readFileSync(abs, "utf8"), doc = this.docs.get(uri);
-    if (!doc) { this.docs.set(uri, { version: 1, text }); this.tell("textDocument/didOpen", { textDocument: { uri, languageId: id, version: 1, text } }); return { uri, text, changed: true }; }
+    const uri = pathToFileURL(abs).href, text = readFileSync(abs, "utf8"), key = same(uri), doc = this.docs.get(key);
+    if (!doc) { this.docs.set(key, { version: 1, text }); this.tell("textDocument/didOpen", { textDocument: { uri, languageId: id, version: 1, text } }); return { uri, text, changed: true }; }
     if (doc.text === text) return { uri, text, changed: false };
-    doc.version++; doc.text = text; this.problems.delete(uri);
+    doc.version++; doc.text = text; this.problems.delete(key);
     this.tell("textDocument/didChange", { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });
     this.tell("textDocument/didSave", { textDocument: { uri } });
     return { uri, text, changed: true };
   }
   /** Null: the server said nothing in time, which is not the same as "no problems". */
   async problemsOf(uri: string, changed: boolean, ms: number): Promise<any[] | null> {
-    if (!changed && this.problems.has(uri)) return this.problems.get(uri)!;
+    const key = same(uri);
+    if (!changed && this.problems.has(key)) return this.problems.get(key)!;
     await new Promise<void>((done) => {
       let quiet: Timer | undefined;
-      const end = () => { clearTimeout(all); clearTimeout(quiet); this.news.delete(uri); done(); };
+      const end = () => { clearTimeout(all); clearTimeout(quiet); this.news.delete(key); done(); };
       const all = setTimeout(end, ms);
       // Servers often send a first quick list and a full one a moment later.
       const heard = () => { clearTimeout(quiet); quiet = setTimeout(end, 400); };
-      this.news.set(uri, heard);
-      if (this.problems.has(uri)) heard();
+      this.news.set(key, heard);
+      if (this.problems.has(key)) heard();
     });
-    return this.problems.get(uri) ?? null;
+    return this.problems.get(key) ?? null;
   }
 }
 

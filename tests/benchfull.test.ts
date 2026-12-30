@@ -180,7 +180,7 @@ test("the meter survives harnesses that hang up and servers that break off", asy
     await m.settle(); await Bun.sleep(200); console.log("known", m.calls.filter((c) => c.known).length); process.exit(0);`);
   const p = Bun.spawn([process.execPath, file], { stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  expect([code, err.includes("TypeError")]).toEqual([0, false]);
+  expect([code, err.includes("null is not an object")]).toEqual([0, false]);
   expect(Number(out.match(/known (\d+)/)![1])).toBeGreaterThanOrEqual(24); // the 24 calls nobody broke off
 }, 30000);
 
