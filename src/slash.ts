@@ -28,6 +28,8 @@ export const SLASH: Slash[] = [
   { name: "loop", args: "<goal> --until <command>", desc: "Work in rounds until a check passes", cli: ["loop"], bare: ["ls"] },
   { name: "spec", args: "[new|approve|build|check]", desc: "Write a spec, approve it, build it", cli: ["spec"], bare: ["ls"] },
   { name: "pr", args: "[fix|checks|comments]", desc: "The pull request of this branch", cli: ["pr"], bare: ["view"] },
+  { name: "diff", args: "[last|branch|<file>]", desc: "Changed files, and what changed in them", cli: ["diff"] },
+  { name: "worktree", args: "[new|rm] [branch]", desc: "Branch and worktrees of this project", cli: ["worktree"], bare: ["ls"] },
   { name: "status", desc: "What needs you, and what is going on", cli: ["status"] },
   { name: "cost", desc: "What the models cost", cli: ["cost"] },
   { name: "hooks", desc: "Your own commands before and after actions", cli: ["hooks"], bare: ["ls"] },
@@ -46,7 +48,7 @@ export const SLASH: Slash[] = [
   { name: "search", args: "<words>", desc: "Search code and knowledge", cli: ["search"] },
   { name: "graph", args: "<callers|callees|impact|deps|defs|unused> <name>", desc: "Who uses this code", cli: ["graph"] },
   { name: "recall", args: "<words>", desc: "Search what Meelin remembers", cli: ["recall"] },
-  { name: "memory", desc: "List or add memories", cli: ["memory"], bare: ["ls"] },
+  { name: "memory", args: "[used|show|edit|off|forget]", desc: "What Meelin remembers, and what it used", cli: ["memory"], bare: ["ls"] },
   { name: "learn", desc: "What Meelin has learned, and from where", cli: ["learn"] },
   { name: "reflect", desc: "Learn from the latest sessions now", cli: ["reflect"] },
   { name: "evolve", desc: "Improve prompts and tools from past sessions", cli: ["evolve"] },
@@ -68,7 +70,7 @@ export const SLASH: Slash[] = [
   { name: "exit", desc: "Leave the chat" },
 ];
 
-const ALIAS: Record<string, string> = { config: "settings", quit: "exit", forge: "tools", task: "tasks", commands: "help", overview: "status", sessions: "trace", serve: "dashboard", "?": "help", new: "clear" };
+const ALIAS: Record<string, string> = { config: "settings", quit: "exit", forge: "tools", task: "tasks", commands: "help", overview: "status", sessions: "trace", serve: "dashboard", "?": "help", new: "clear", branch: "worktree", worktrees: "worktree", changes: "diff" };
 
 /** Split a command line on spaces, keeping "quoted parts" together. */
 export const words = (s: string) => [...s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
@@ -102,7 +104,7 @@ export const slashLine = (s: Slash) => `/${s.name}${s.args ? ` ${s.args}` : ""}`
 
 export interface Option { value: string; desc?: string }
 /** What can follow a command. Asked anew on every key, so it must be quick. */
-export interface Sources { models(): string[]; roles(): string[]; providers(): string[]; settings(): Option[]; tools(): Option[]; skills(): Option[]; approvals(): Option[]; mcp(): string[]; specs?(): string[]; chats?(): Option[]; files?(q: string): string[]; /** Ctrl-V: text to put in for the picture on the clipboard. */ paste?(): string | null }
+export interface Sources { models(): string[]; roles(): string[]; providers(): string[]; settings(): Option[]; tools(): Option[]; skills(): Option[]; approvals(): Option[]; mcp(): string[]; specs?(): string[]; trees?(): string[]; chats?(): Option[]; files?(q: string): string[]; /** Ctrl-V: text to put in for the picture on the clipboard. */ paste?(): string | null }
 
 const list = (...v: string[]): Option[] => v.map((value) => ({ value }));
 /** Options for the next word of `/name before…`. */
@@ -121,13 +123,15 @@ export function options(name: string, before: string[], from: Sources): Option[]
       if (n === 1) return sub === "use-global" ? list("on", "off") : sub === "ls" ? [] : from.tools();
       return n === 2 && sub === "keep" ? list("global", "workspace") : [];
     case "skills": return n === 0 ? list("keep") : sub !== "keep" ? [] : n === 1 ? from.skills() : n === 2 ? list("global", "workspace") : [];
-    case "memory": return n ? [] : list("ls", "add", "forget", "export", "global", "promote");
+    case "memory": return n ? [] : [{ value: "used", desc: "what the last answer was given, and why" }, { value: "show", desc: "one in full" }, { value: "edit", desc: "change its text" }, { value: "off", desc: "keep it, but do not use it" }, { value: "on" }, ...list("ls", "add", "forget", "export", "global", "promote")];
     case "jobs": return n ? [] : list("add", "run", "pause", "resume", "rm", "log", "explain");
     case "tasks": return n ? [] : list("ls", "add", "show", "move");
     case "resume": return n ? [] : from.chats?.() ?? [];
     case "spec": return n === 0 ? list("ls", "new", "show", "approve", "plan", "build", "check") : n === 1 && /^(show|approve|plan|build|check)$/.test(sub) ? list(...from.specs?.() ?? []) : [];
     case "pr": return n ? [] : list("view", "checks", "comments", "fix");
     case "hooks": return n ? [] : list("ls", "add", "rm");
+    case "diff": return n ? [] : [{ value: "last", desc: "only what the last message changed" }, { value: "branch", desc: "everything since this branch started" }, ...(from.trees?.() ?? []).map((t) => ({ value: `--tree ${t}`, desc: "in that worktree" }))];
+    case "worktree": return n === 0 ? [{ value: "ls" }, { value: "new", desc: "a second checkout on its own branch" }, { value: "rm", desc: "remove one, the branch stays" }] : n === 1 && sub === "rm" ? list(...from.trees?.() ?? []) : [];
     case "loop": return n ? [] : list("ls", "show");
     case "agents": return n ? [] : list("init", "check", "update", "accept", "dismiss");
     case "brain": return n ? [] : list("connect", "search", "move", "new");
@@ -183,7 +187,7 @@ export function slashInput(stdin: NodeJS.ReadStream, out: NodeJS.WriteStream, lo
     ({ items, kind } = choices(line, from));
     if (!items.length) return;
     at = Math.min(at, items.length - 1);
-    const max = Math.max(3, Math.min(10, (out.rows ?? 24) - 5)), width = (out.columns ?? 80) - 1;
+    const max = Math.max(3, Math.min(10, (out.rows || 24) - 5)), width = (out.columns || 80) - 1;
     const first = Math.max(0, Math.min(at - Math.floor(max / 2), items.length - max));
     const wide = Math.min(44, Math.max(...items.map((i) => i.label.length)) + 2);
     const marked = kind === "command" || moved;

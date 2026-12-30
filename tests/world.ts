@@ -58,13 +58,13 @@ export function world(files: Record<string, string>, model: { url: string }, con
       return { out, err, code, all: out + err };
     },
     /** The program in a real terminal (POSIX). */
-    tty(args: string[]) {
+    tty(args: string[], o: { cols?: number; rows?: number; env?: Record<string, string> } = {}) {
       let screen = "";
       const dec = new TextDecoder();
-      const p = Bun.spawn([...cli, ...args], { cwd: root, env: { ...env, TERM: "xterm-256color" }, terminal: { cols: 100, rows: 40, data(_t: any, d: Uint8Array) { screen += dec.decode(d, { stream: true }); } } } as any) as any;
+      const p = Bun.spawn([...cli, ...args], { cwd: root, env: { ...env, TERM: "xterm-256color", ...o.env }, terminal: { cols: o.cols ?? 100, rows: o.rows ?? 40, data(_t: any, d: Uint8Array) { screen += dec.decode(d, { stream: true }); } } } as any) as any;
       const plain = () => screen.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
       return {
-        type: (s: string) => p.terminal.write(s), exited: p.exited as Promise<number>, kill: () => p.kill(), screen: plain,
+        type: (s: string) => p.terminal.write(s), exited: p.exited as Promise<number>, kill: () => p.kill(), screen: plain, raw: () => screen,
         async see(what: string | RegExp, ms = 15_000) {
           for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) if (typeof what === "string" ? plain().includes(what) : what.test(plain())) return;
           throw new Error(`never saw ${what} in:\n${plain().slice(-3000)}`);

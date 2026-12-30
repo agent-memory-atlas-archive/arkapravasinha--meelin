@@ -13,6 +13,7 @@ export const NOTIFY_EVENTS: Record<string, (d: any) => { title: string; body: st
   "task.done": (d) => ({ title: `Done MY-${d.id}`, body: d.title ?? "" }),
   "task.failed": (d) => ({ title: `Failed MY-${d.id}`, body: `${d.title ?? ""}\n${d.error ?? ""}`, urgent: true }),
   "forge.pending": (d) => ({ title: `Forged tool awaiting approval`, body: `${d.name} v${d.version}` }),
+  "forge.changed": (d) => ({ title: `A self-made tool was changed on disk`, body: `${d.name} does not run until you approve the new code: meelin forge approve ${d.name}`, urgent: true }),
   "forge.disabled": (d) => ({ title: `Forged tool auto-disabled`, body: d.name }),
   "ui.pending": (d) => ({ title: `UI change awaiting approval`, body: d.title ?? d.id }),
   "job.failed": (d) => ({ title: `Job failed: ${d.name}`, body: d.error ?? "" }),

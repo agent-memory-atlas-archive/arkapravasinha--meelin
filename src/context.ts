@@ -25,25 +25,45 @@ export function trim(msgs: Msg[], budgetChars = 160_000, keepTail = 8): boolean 
   return true;
 }
 
-const loaded = new Map<string, { v: number; at: number }>();
-/** How many tokens the model takes. A local Ollama model silently forgets the start when it is given more than was loaded. */
+/** How much a model takes in: what is in effect now, what it could take at most, and how we know. */
+export interface Room { active?: number; max?: number; from: "loaded" | "model file" | "your setting" | "price list" | "unknown" }
+const known = new Map<string, { r: Room; at: number }>();
+/** Never a guess: `active` is missing when nobody can tell. A local Ollama model decides when it is loaded. */
+export async function contextRoom(ctx: Ctx, m: ModelRef): Promise<Room> {
+  const set = ctx.config.agent.contextTokens || undefined;
+  if (m.provider !== "ollama") {
+    const max = modelInfo(ctx, m)?.context;
+    return set ? { active: set, max, from: "your setting" } : max ? { active: max, max, from: "price list" } : { from: "unknown" };
+  }
+  const { resolveBase } = await import("./presets");
+  const base = resolveBase(m.cfg.baseUrl).replace(/\/v1\/?$/, ""), key = `${base} ${m.model}`, hit = known.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.r;
+  const get = async (path: string, body?: any): Promise<any> => { try { const r = await fetch(base + path, { signal: AbortSignal.timeout(1500), ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [ps, show] = await Promise.all([get("/api/ps"), get("/api/show", { model: m.model })]);
+  const max = Object.entries<any>(show?.model_info ?? {}).find(([k, v]) => k.endsWith(".context_length") && typeof v === "number")?.[1] as number | undefined;
+  const run = ps?.models?.find((x: any) => x.name === m.model || x.name === `${m.model}:latest`);
+  if (run?.context_length) { const r: Room = { active: run.context_length, max, from: "loaded" }; known.set(key, { r, at: Date.now() }); return r; }
+  // Not loaded yet, so ask again next time. A size written into the model is what it will get.
+  const own = Number(String(show?.parameters ?? "").match(/^num_ctx\s+(\d+)/m)?.[1]) || undefined;
+  return own ? { active: own, max, from: "model file" } : { max, from: "unknown" };
+}
+
+/** How many tokens to plan with. A local Ollama model silently forgets the start when it is given more than was loaded. */
 export async function contextWindow(ctx: Ctx, m: ModelRef): Promise<number> {
   if (ctx.config.agent.contextTokens) return ctx.config.agent.contextTokens;
-  if (m.provider === "ollama") {
-    const hit = loaded.get(m.model);
-    if (hit && Date.now() - hit.at < 60_000) return hit.v;
-    let v = 32_768;
-    try {
-      const { resolveBase } = await import("./presets");
-      const r: any = await (await fetch(`${resolveBase(m.cfg.baseUrl).replace(/\/v1\/?$/, "")}/api/ps`, { signal: AbortSignal.timeout(1500) })).json();
-      const run = r.models?.find((x: any) => x.name === m.model || x.name === `${m.model}:latest`);
-      if (!run) return v; // not loaded yet: ask again next time
-      v = run.context_length || v;
-    } catch {}
-    loaded.set(m.model, { v, at: Date.now() });
-    return v;
-  }
-  return modelInfo(ctx, m)?.context ?? 128_000;
+  return (await contextRoom(ctx, m)).active ?? (m.provider === "ollama" ? 32_768 : 128_000);
+}
+
+/** Below this, Meelin's own instructions and tools leave little for the work. */
+export const SMALL = 16_384;
+const amount = (n: number) => (n % 1024 === 0 ? (n >= 1048576 ? `${+(n / 1048576).toFixed(1)}M` : `${n / 1024}k`) : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+/** One line for people, and a warning when the start of a chat is likely to be lost. */
+export function roomText(r: Room, ollama: boolean): { line: string; warn?: string } {
+  const most = r.max && r.max !== r.active ? `, the model could take ${amount(r.max)}` : "";
+  const line = !r.active ? `context: unknown${ollama ? ` until Ollama loads the model${most}` : ""}`
+    : `context: ${amount(r.active)} tokens${{ loaded: "", "model file": " (set in the model)", "your setting": " (your setting)", "price list": "", unknown: "" }[r.from]}${most}`;
+  if (!r.active || r.active >= SMALL) return { line };
+  return { line, warn: `That is small: Meelin starts with about 5k tokens, and ${ollama ? "Ollama drops the oldest messages without saying so" : "long chats are summarized early"}.${ollama ? " Start Ollama with OLLAMA_CONTEXT_LENGTH=32768, or as much as your memory allows." : ""}` };
 }
 
 export const tooLong = (e: unknown) => /context.{0,30}(length|window|limit|size)|maximum context|prompt is too long|too many (input )?tokens|input is too long/i.test(String((e as any)?.message ?? e));

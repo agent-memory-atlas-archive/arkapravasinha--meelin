@@ -9,12 +9,14 @@ import { listSpecs } from "./spec";
 import { spentToday } from "./spend";
 import { STATUSES, listTasks } from "./tasks";
 import { listPanels } from "./ui";
+import { listTrees, whereabouts } from "./worktree";
 
 export interface Status { needsYou: { what: string; how: string }[]; now: [string, string][]; insights: { title: string; text: string }[] }
 
 export function status(ctx: Ctx): Status {
   const db = openDb(ctx), one = (sql: string) => Object.values(db.query(sql).get() as any)[0] as number;
   const tasks = listTasks(ctx), specs = listSpecs(ctx), loops = listLoops(ctx).filter((l) => l.status === "running"), jobs = listJobs(ctx).filter((j) => j.status === "active");
+  const where = whereabouts(ctx.root), trees = where ? listTrees(ctx) : [], here = trees.find((t) => t.here);
   const count = (s: string) => tasks.filter((t) => t.status === s).length, perDay = ctx.config.spend.perDay;
   return {
     needsYou: [
@@ -25,6 +27,7 @@ export function status(ctx: Ctx): Status {
       ...listPanels(ctx, false).filter((p: any) => p.status === "pending").map((p) => ({ what: `An agent made a panel: ${p.title}`, how: "/dashboard" })),
     ],
     now: [
+      ...(where ? [["Git", `${where}${here?.changed ? ` · ${here.changed} changed file${here.changed > 1 ? "s" : ""}` : ""}${trees.length > 1 ? ` · ${trees.length} worktrees` : ""}`] as [string, string]] : []),
       ["Board", STATUSES.filter(count).map((s) => `${count(s)} ${s.replace("_", " ")}`).join(" · ") || "empty"],
       ["Loops", loops.map((l) => `#${l.id} ${l.goal.replace(/\s+/g, " ").slice(0, 50)}`).join(" · ") || "none running"],
       ["Specs", specs.map((s) => `${s.name} (${s.state})`).join(" · ") || "none"],

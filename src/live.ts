@@ -1,6 +1,7 @@
 /** Terminal output of a running agent: text as it is written, and one line below it that says what is going on. */
 import { basename } from "node:path";
 import type { AgUiEvent } from "./agent";
+import { colorful, plainTerminal, width as widthOf } from "./term";
 
 const THINKING = ["Thinking", "Reading the clues", "Connecting the dots", "Weighing the options", "Looking at it from another side", "Working out the next step", "Still on it"];
 const short = (s: unknown, n = 48) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
@@ -19,6 +20,8 @@ export function doing(tool: string, a: any): string {
     case "bash": return `Running ${short(a?.command)}`;
     case "run_tests": return "Running the tests";
     case "git": case "git_diff": return "Checking the changes";
+    case "worktrees": return a?.op === "diff" ? "Comparing the branches" : "Looking at the worktrees";
+    case "worktree_change": return a?.op === "remove" ? "Removing a worktree" : "Making a worktree";
     case "recall": return "Checking what it remembers";
     case "remember": return "Making a note for next time";
     case "todo_write": return "Planning the steps";
@@ -96,11 +99,11 @@ export class LivePrinter {
   readonly live: boolean;
   private readonly styled: boolean;
 
-  constructor(private out: Term, private c: Colors, private hint = "") { this.live = !!out.isTTY && process.env.TERM !== "dumb"; this.styled = this.live && !process.env.NO_COLOR; }
+  constructor(private out: Term, private c: Colors, private hint = "") { this.live = !!out.isTTY && !plainTerminal(out); this.styled = this.live && colorful(out); }
 
   start() {
     this.began = Date.now();
-    if (!this.live) return;
+    if (!this.live) { if (this.out.isTTY) this.out.write(`Working${this.hint ? ` (${this.hint})` : ""}\n`); return; } // nothing moves on a plain terminal
     this.set("");
     this.timer = setInterval(() => { this.frame++; this.draw(); }, 120);
     (this.timer as any).unref?.();
@@ -130,7 +133,7 @@ export class LivePrinter {
 
   private draw() {
     if (!this.timer || this.paused) return;
-    const cols = this.out.columns || 80, width = Bun.stringWidth(this.line);
+    const cols = widthOf(this.out), width = Bun.stringWidth(this.line);
     this.erase();
     if (width && width % cols === 0) return; // the cursor waits behind the last column: moving it now would be a guess
     const now = Date.now(), said = this.status || THINKING[Math.floor((now - this.since) / 7000) % THINKING.length];
@@ -199,7 +202,8 @@ export class LivePrinter {
       this.draft += add;
       this.prose(add);
       this.set("Writing");
-    } else if (name === "verifying") { this.endLine(); this.set(`Checking the work: ${short(v.cmd)}`); }
+    } else if (name === "memories_used") this.note(`  ${v.length} note${v.length > 1 ? "s" : ""} from memory: ${v.slice(0, 4).map((m: any) => m.ref).join(" ")}${v.length > 4 ? " …" : ""} · /memory used`, c.d);
+    else if (name === "verifying") { this.endLine(); this.set(`Checking the work: ${short(v.cmd)}`); }
     else if (name === "verification") {
       if (!v.ok) this.note(this.draft ? `✗ ${v.cmd} fails, so the answer above does not count yet. Working on it.` : `✗ ${v.cmd} fails. Working on it.`, c.y);
       this.set("");

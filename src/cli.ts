@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline/promises";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { loadCtx, reloadCtx, globalDir, writeDefaultConfig, type Ctx, type Role } from "./config";
 import { ROLES, unknownProviders, validateConfig } from "./configapi";
 import { openDb, kvGet, kvSet } from "./db";
@@ -26,7 +26,11 @@ import { createTask, listTasks, getTask, updateTask, listComments } from "./task
 import { drain } from "./orchestrator";
 import { learnLater, learnsNow } from "./learnlater";
 import { listApprovals, resolveApproval, personOnly } from "./approvals";
-import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, toolSource, listSkills, type Home } from "./forge";
+import { colorful, plainTerminal, width } from "./term";
+import { contextRoom, roomText } from "./context";
+import { addTree, listTrees, mainOf, removeTree, whereabouts } from "./worktree";
+import { headOf } from "./place";
+import { listForged, approveTool, setToolStatus, rollbackTool, moveTool, moveSkill, toolSource, listSkills, type Home } from "./forge";
 import { PRESETS, detectProviders } from "./presets";
 import { listModels, parseRef, pingModel, providerConfig, resolveModel } from "./providers";
 import { syncAll } from "./connectors";
@@ -41,10 +45,8 @@ import { SLASH, complete, isExit, matching, parseSlash, slashInput, slashLine, t
 
 import pkg from "../package.json";
 const VERSION = pkg.version;
-const c = {
-  b: (s: string) => `\x1b[1m${s}\x1b[0m`, d: (s: string) => `\x1b[2m${s}\x1b[0m`, g: (s: string) => `\x1b[32m${s}\x1b[0m`,
-  y: (s: string) => `\x1b[33m${s}\x1b[0m`, r: (s: string) => `\x1b[31m${s}\x1b[0m`, m: (s: string) => `\x1b[35m${s}\x1b[0m`, cy: (s: string) => `\x1b[36m${s}\x1b[0m`,
-};
+const PLAIN = plainTerminal(process.stdout), paint = colorful(process.stdout) ? (n: number) => (s: string) => `\x1b[${n}m${s}\x1b[0m` : () => (s: string) => s;
+const c = { b: paint(1), d: paint(2), g: paint(32), y: paint(33), r: paint(31), m: paint(35), cy: paint(36) };
 
 const HELP = `${c.b("meelin")} ${VERSION} — fast, open, self-improving coding harness
 
@@ -63,6 +65,8 @@ ${c.b("Workspaces & brains")}
   meelin brain search <query>     search this + global + connected brains
 
 ${c.b("Work")}
+  meelin diff [last|branch|<file>]  changed files and what changed in them · --tree <branch> --stat
+  meelin worktree [ls]            branch and worktrees · new <branch> | rm <branch>
   meelin                          interactive chat in this repo (alias: chat)
   meelin run "<prompt>" [--role coder|planner|reviewer] [--plan] [--continue] [--image a.png] [--json|--stream-json] [--learn-now]
   meelin chat --continue          go on with the last chat (chats: list · --resume <number>)
@@ -81,6 +85,7 @@ ${c.b("Brain")}
   meelin index                    incremental code index        meelin search "<query>"
   meelin graph callers <fn>       who calls it (also: callees, impact, deps, defs, unused <path>)
   meelin recall "<query>"         meelin memory ls|add <kind> <text>|forget <id>|export
+  meelin memory used [session]    what a run was given and why · memory show|edit|off|on <id>
   meelin sync [jira|email|meetings]   meelin study [--all]   meelin reflect   meelin evolve
 
 ${c.b("Self-improvement")}
@@ -195,7 +200,7 @@ function showPicture(b64: string, name: string) {
   const high = process.stdout.rows ?? 24;
   // Made of characters a picture needs all the room there is; real pixels are clear at a smaller size.
   const rows = drawsWith(process.env) === "blocks" ? Math.min(36, high - 5) : Math.min(24, Math.round(high * 0.6));
-  const img = process.stdout.isTTY && !process.env.NO_COLOR ? drawPicture(b64, process.env, Math.min(120, (process.stdout.columns ?? 80) - 2), Math.max(6, rows)) : null;
+  const img = process.stdout.isTTY && !PLAIN && !process.env.NO_COLOR ? drawPicture(b64, process.env, Math.min(120, width(process.stdout) - 2), Math.max(6, rows)) : null;
   if (img) console.log(img);
   console.log(c.d(`▣ ${name} · ${aboutPicture(b64)}`));
 }
@@ -221,12 +226,25 @@ async function runOwn(args: string[], cwd: string, thread?: string) {
 
 async function chatRepl(ctx: Ctx, role: string, resume?: string) {
   const model = ctx.config.models[role as "default"] ?? ctx.config.models.default;
-  if (process.stdin.isTTY && canAnimate(process.stdout)) {
+  const tty0 = !!process.stdin.isTTY, fancy = tty0 && !PLAIN && canAnimate(process.stdout);
+  const tree = whereabouts(ctx.root);
+  if (fancy) {
     process.stdin.setRawMode(true); // keys pressed meanwhile wait for the prompt instead of showing up in the picture
     try { await banner(process.stdout); } finally { process.stdin.setRawMode(false); }
     const home = homedir(), where = ctx.root.startsWith(home) ? `~${ctx.root.slice(home.length)}` : ctx.root;
-    console.log(`\n  ${c.b(`Meelin ${VERSION}`)} ${c.d(`· ${model}`)}\n  ${c.d(where)}\n  ${c.d("Type / for commands, Tab to complete, exit to leave")}`);
-  } else console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root} · ${model} · type / for commands`)}`);
+    console.log(`\n  ${c.b(`Meelin ${VERSION}`)} ${c.d(`· ${model}`)}\n  ${c.d(where + (tree ? ` · ${tree}` : ""))}\n  ${c.d("Type / for commands, Tab to complete, exit to leave")}`);
+  } else console.log(`${c.b("meelin")} ${c.d(`· ${ctx.root}${tree ? ` · ${tree}` : ""} · ${model} · ${PLAIN && tty0 ? "/help lists the commands" : "type / for commands"}`)}`);
+  // What the model really takes in: with a local model it can be far less than the model's name suggests.
+  let unsure = false;
+  const tellRoom = async (again = false) => {
+    try {
+      const m = resolveModel(ctx, role as Role), room = await contextRoom(ctx, m), t = roomText(room, m.provider === "ollama");
+      if (again && !room.active) return;
+      unsure = !room.active && m.provider === "ollama";
+      console.log(`${fancy ? "  " : ""}${c.d(t.line)}${t.warn ? `\n${c.y(`! ${t.warn}`)}` : ""}`);
+    } catch {} // no model yet: the first message says what is missing
+  };
+  await tellRoom();
   const chosen: Partial<Record<Role, string>> = {}; // models picked with /model: this chat only
   // In a terminal the prompt is closed while something else runs, so that nothing else reads the keys then.
   // Piped lines share one reader and wait their turn.
@@ -236,7 +254,7 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
   const from = chatSources(ctx);
   const open = () => {
     if (rl || ended) return;
-    const keys = tty && process.stdout.isTTY ? slashInput(process.stdin, process.stdout, { dim: c.d, pick: c.cy }, from) : null;
+    const keys = tty && process.stdout.isTTY && !PLAIN ? slashInput(process.stdin, process.stdout, { dim: c.d, pick: c.cy }, from) : null;
     const own = rl = createInterface({ input: keys?.input ?? process.stdin, output: process.stdout, terminal: keys ? true : undefined, completer: (l: string) => complete(l, from), history: typed, historySize: 200 } as any);
     keys?.attach(own);
     release = () => keys?.detach();
@@ -255,16 +273,16 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
   const past: { change?: number; length: number }[] = []; // how long the conversation was before each message
   const start = (t: string) => { const got = loadChat(ctx, t || undefined); history = got.messages; thread = got.thread; past.length = 0; console.log(c.d(`going on with: ${got.title.slice(0, 100)}`)); const seen = history.findLast((m) => m.role === "user" && m.images?.length), last = history.findLast((m) => m.role === "assistant" && m.content); if (seen) showPicture(seen.images.at(-1), "the last picture of this chat"); if (last) console.log(`\n${process.stdout.isTTY && !process.env.NO_COLOR ? new Prose().add(last.content.slice(-1500), true).shown : last.content.slice(-1500)}`); };
   if (resume !== undefined) start(resume);
-  if (tty) await askTerminal(process.stdin, process.stdout);
+  if (tty && !PLAIN) await askTerminal(process.stdin, process.stdout);
   const paste = () => {
     const img = clipboardImage();
-    if (process.stdout.isTTY) process.stdout.write("\r\x1b[J"); // the prompt comes back below the picture
+    if (process.stdout.isTTY && !PLAIN) process.stdout.write("\r\x1b[J"); // the prompt comes back below the picture
     if (!img) { console.log(c.y(pasteHelp)); return null; }
     pasted.push(img); showPicture(img, `picture ${pasted.length}`);
     return `[picture ${pasted.length}] `;
   };
   from.paste = paste;
-  let waitingFor: string | null = null, plan = false;
+  let waitingFor: string | null = null, plan = false, onBranch = headOf(ctx.root)?.branch;
   while (true) {
     const line: string | null = waitingFor ?? await read();
     waitingFor = null; plan = false;
@@ -317,7 +335,7 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
         if ((CHAT_ROLES as string[]).includes(rest)) role = rest; else console.log(`roles: ${CHAT_ROLES.join(", ")}`);
         console.log(c.d(`role: ${role}`));
       } else if (name === "model") { // the conversation carries over to the new model. `/use` makes it permanent
-        try { if (rest) { parseRef(ctx, rest); ctx.config.models[role as Role] = chosen[role as Role] = rest; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); }
+        try { if (rest) { parseRef(ctx, rest); ctx.config.models[role as Role] = chosen[role as Role] = rest; } console.log(c.d(`${role}: ${ctx.config.models[role as Role] || ctx.config.models.default}`)); await tellRoom(); }
         catch (e: any) { console.log(c.r(e.message)); }
       } else {
         const near = [name, name.slice(0, 3), name.slice(0, 2)].map((n) => matching(`/${n}`)).find((l) => l.length)?.map((s) => `/${s.name}`) ?? [];
@@ -326,6 +344,11 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
       continue;
     }
     shut();
+    const head = headOf(ctx.root)?.branch;
+    if (head !== undefined && head !== onBranch) {
+      if (onBranch !== undefined) console.log(c.d(`now on ${head ? `branch ${head}` : "no branch"}: notes about code that is not here are marked`));
+      onBranch = head;
+    }
     const got = attach(ctx, words, true);
     for (const p of got.problems) console.log(c.y(`! ${p}`));
     const texts = got.files.filter((f) => !PIC.test(f)), pics = got.files.filter((f) => PIC.test(f));
@@ -335,8 +358,15 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
     const length = history.length;
     const r = await runHere(ctx, { prompt: got.prompt, images, role: role as any, history, threadId: thread, plan });
     past.push({ change: r.change, length });
+    if (unsure) await tellRoom(true); // Ollama has loaded the model by now
     if (r.left.length) waitingFor = r.left.join("\n"); // written too late for this answer: it is the next message
-    if (r.change) console.log(c.d("/undo takes the file changes back"));
+    if (r.change) {
+      const { changes, showFiles, showPatch } = await import("./changes"), { files, patch } = await changes(ctx, { since: "last", thread }).catch(() => ({ files: [], patch: "" }));
+      if (files.length) console.log(`${c.d(`${files.length} file${files.length > 1 ? "s" : ""} changed`)}\n${showFiles(files.slice(0, 12), c)}${files.length > 12 ? c.d(`\n  … and ${files.length - 12} more`) : ""}`);
+      const small = patch.split("\n").length <= 40; // a short one right here, a long one when asked for
+      if (small && patch) console.log(showPatch(patch, c, { width: process.stdout.columns || 80 }));
+      console.log(c.d(small ? "/diff shows all changes so far · /undo takes these back" : "/diff last shows what changed · /undo takes the file changes back"));
+    }
     history = r.messages.slice(1).filter((m) => m.role !== "system");
     // A run that was stopped or failed can end on a tool result. Close that turn, or the next message would count as part of it.
     if (r.status === "error" && history.at(-1)?.role !== "assistant") history.push({ role: "assistant", content: `(stopped: ${r.error})` });
@@ -369,6 +399,7 @@ function chatSources(ctx: Ctx): Sources {
     tools: () => listForged(ctx).map((t: any) => ({ value: t.name, desc: t.status })),
     skills: () => listSkills(ctx).map((t: any) => ({ value: t.name, desc: t.description })),
     approvals: () => listApprovals(ctx, "pending").map((a) => ({ value: String(a.id), desc: `${a.tool} ${a.args}`.slice(0, 60) })),
+    trees: () => listTrees(ctx).filter((t) => !t.main && !t.here && !t.task && t.branch).map((t) => t.branch),
     specs: () => listSpecs(ctx).map((s) => s.name),
     chats: () => listChats(ctx, 20).map((x, i) => ({ value: String(i + 1), desc: x.title.replace(/\s+/g, " ").slice(0, 60) })),
     files: (q) => findFiles(ctx, q),
@@ -483,6 +514,7 @@ async function doctor(ctx: Ctx) {
     if (role === "embedder" || !ref) continue;
     const p = await seen.get(ref)!;
     ok(p.ok, `${role.padEnd(9)} ${ref} ${p.ok ? c.d(`${p.ms}ms`) : ""}`, p.error?.slice(0, 140));
+    if (p.ok) { const m = resolveModel(ctx, role as Role), t = roomText(await contextRoom(ctx, m), m.provider === "ollama"); console.log(`    ${c.d(t.line)}${t.warn ? `\n    ${c.y(`! ${t.warn}`)}` : ""}`); }
   }
   console.log(c.b("\nConnectors"));
   const cc = ctx.config.connectors;
@@ -573,6 +605,29 @@ async function main() {
       if (sub === "fix") { const r = await runHere(ctx, { prompt: P.fixPrompt(n), role: "coder", threadId: newThread() }); process.exitCode = r.status === "error" ? 1 : 0; return learnLater(ctx); }
       return console.log((await P.readPr({ cwd: ctx.root }, sub, n)).replace(/^<untrusted-github-content>\n|\n<\/untrusted-github-content>[\s\S]*$/g, ""));
     }
+    case "diff": {
+      const C = await import("./changes"), mode = ["last", "branch"].includes(pos[0]) ? pos[0] as "last" | "branch" : "head", only = mode === "head" ? pos : pos.slice(1);
+      const d = await C.changes(ctx, { since: mode, tree: typeof f.tree === "string" ? f.tree : undefined, thread: mode === "last" ? (await import("./agent")).CHAT : undefined });
+      const near = only.map((p) => relative(ctx.root, resolve(p)).replaceAll("\\", "/")), files = only.length ? d.files.filter((x) => near.some((p) => x.path === p || x.path.startsWith(`${p}/`))) : d.files;
+      if (f.json) return console.log(JSON.stringify({ title: d.title, files }, null, 2));
+      if (!files.length) return console.log(d.files.length || mode === "last" ? (d.files.length ? "no changes there" : d.title) : `${d.title}: nothing`);
+      const sum = (k: "add" | "del") => files.reduce((n, x) => n + (x[k] ?? 0), 0);
+      console.log(`${c.b(d.title)} ${c.d(`· ${files.length} file${files.length > 1 ? "s" : ""}`)} ${c.g(`+${sum("add")}`)} ${c.r(`-${sum("del")}`)}\n${C.showFiles(files, c)}`);
+      if (!f.stat) console.log(C.showPatch(only.length ? files.map((x) => C.partOf(d.patch, x.path)).join("") : d.patch, c, { most: only.length ? 5000 : 400, width: process.stdout.columns || 80 }));
+      return;
+    }
+    case "worktree": {
+      const [sub, name] = pos;
+      if (sub === "new") {
+        const t = addTree(ctx, name), main = mainOf(ctx.root)!, q = (p: string) => (/[^\w@%+=:,./\\-]/.test(p) ? `"${p}"` : p);
+        return console.log(`${c.g("✓")} ${t.path}\n  ${c.d(`branch ${t.branch}. Work there:`)} cd ${q(t.path)} && meelin\n  ${c.d("It learns on its own. To use what this project knows, too, run there:")} meelin brain connect ${q(main)}`);
+      }
+      if (sub === "rm") { const t = removeTree(ctx, name, !!f.force); return console.log(`removed ${t.path}${t.branch ? `; branch ${t.branch} is still there` : ""}`); }
+      if (sub && sub !== "ls" && sub !== "list") throw new Error("use: meelin worktree [ls] | new <branch> | rm <branch>");
+      const trees = listTrees(ctx);
+      if (f.json) return console.log(JSON.stringify(trees, null, 2));
+      return console.log(trees.map((t) => `${t.here ? c.g("●") : " "} ${(t.branch || `(no branch, at ${t.commit})`).padEnd(28)} ${c.d(t.path)}${t.changed ? c.y(`  ${t.changed} changed`) : ""}${t.task ? c.cy(`  card #${t.task}`) : ""}`).join("\n") || "not a git repository");
+    }
     case "status": {
       const s = (await import("./status")).status(ctx);
       if (f.json) return console.log(JSON.stringify(s, null, 2));
@@ -616,12 +671,32 @@ async function main() {
     case "memory": {
       const [sub, ...a] = pos;
       if (sub === "add") { const r = remember(ctx, { kind: a[0] as any, text: a.slice(1).join(" "), title: f.title as string | undefined }); return console.log(r.created ? `#${r.id}` : `reinforced #${r.id}`); }
-      if (sub === "forget") { forget(ctx, +a[0]); return console.log("forgotten"); }
+      const B = await import("./brain");
+      if (sub === "used") {
+        const row = openDb(ctx).query(`SELECT s.id, s.prompt, t.attrs FROM spans t JOIN sessions s ON s.id=t.session_id WHERE t.name='retrieve' AND ${a[0] ? "s.id=?" : "json_extract(t.attrs,'$.memories') IS NOT NULL"} ORDER BY t.id DESC LIMIT 1`).get(...(a[0] ? [+a[0]] : [])) as any;
+        const used: import("./brain").UsedMemory[] = row ? JSON.parse(row.attrs || "{}").memories ?? [] : [];
+        if (!row) return console.log("nothing yet: ask something first");
+        console.log(`${c.d(`session ${row.id}:`)} ${row.prompt.replace(/\s+/g, " ").slice(0, 90)}`);
+        for (const m of used) console.log(`\n${c.b(m.ref)} ${m.kind} ${c.d(`· ${m.date} · ${m.by} · ${m.why}${m.branch ? ` · branch ${m.branch}` : ""}`)}${m.gone ? c.y(`\n  ! not in this checkout: ${m.gone.join(", ")}`) : ""}\n  ${m.text}`);
+        return console.log(used.length ? c.d("\nWrong or out of date? memory edit <id> <text> · memory off <id> · memory forget <id>") : "no memories were given to it");
+      }
+      if (["show", "edit", "off", "on", "forget"].includes(sub)) {
+        const id = +String(a[0] ?? "").replace(/^[#g]/, ""), at = /^g/.test(a[0] ?? "") ? B.globalCtx(ctx) : ctx;
+        if (/^x/.test(a[0] ?? "")) throw new Error("that one is in a connected brain: change it in the project it belongs to");
+        const m = at && Number.isInteger(id) ? B.getMemory(at, id) : null;
+        if (!at || !m) throw new Error(`no memory ${a[0] ?? ""} (use: meelin memory ${sub} <id>, or g<id> for the global brain)`);
+        if (sub === "forget") { forget(at, id); return console.log("forgotten"); }
+        if (sub === "edit") { const text = a.slice(1).join(" ").trim(); if (!text) throw new Error('use: meelin memory edit <id> "new text"'); B.updateMemory(at, id, { text }); return console.log(`${a[0]} now says: ${text}`); }
+        if (sub !== "show") { B.switchMemory(at, id, sub === "on"); return console.log(sub === "on" ? `${a[0]} is used again` : `${a[0]} is kept, but not used. Back on: meelin memory on ${a[0]}`); }
+        const off = B.silentMemories(at).get(id), gone = at === ctx ? (await import("./place")).checkout(ctx.root)(m.files, m.place).gone : [];
+        return console.log(`${c.b(a[0])} ${m.kind}${m.title ? ` "${m.title}"` : ""} ${c.d(`· ${new Date(m.created_at * 1000).toISOString().slice(0, 10)} · ${B.writtenBy(m.origin)} ${m.place?.commit ? ` · written on ${m.place.branch || "no branch"} at ${m.place.commit}` : ""} · used ${m.hits} times${off ? ` · ${off}` : ""}`)}${gone.length ? c.y(`\n! not in this checkout: ${gone.join(", ")}`) : ""}\n${m.text}${m.files.length ? `\n${c.d(`files: ${m.files.join(", ")}`)}` : ""}${m.links.length ? `\n${c.d(`linked: ${[...new Set(m.links.filter((l) => l.id !== id).map((l) => `#${l.id}`))].join(" ")}`)}` : ""}`);
+      }
       if (sub === "export") { exportMemoryMd(ctx); return console.log(join(ctx.dir, "MEMORY.md")); }
       if (sub === "share") { const r = (await import("./brain")).shareMemory(ctx, +a[0], a[1] ?? "global"); return console.log(`${r.created ? "shared" : "reinforced"} → ${r.brain} #${r.id}`); }
-      if (sub === "promote") { const B = await import("./brain"); const r = B.promoteMemory(ctx, +a[0]); return console.log(`${r.created ? "promoted" : "reinforced"} → global #${r.id}`); }
+      if (sub === "promote") { const r = B.promoteMemory(ctx, +a[0]); return console.log(`${r.created ? "promoted" : "reinforced"} → global #${r.id}`); }
       if (f.global || sub === "global") return console.log((await import("./brain")).listGlobalMemories(ctx, 100).map((m) => `g${m.id} ${c.d(m.kind.padEnd(10))} ×${m.strength.toFixed(1)} ${m.text.slice(0, 110)} ${c.d(m.origin ?? "")}`).join("\n") || "global brain is empty");
-      return console.log(listMemories(ctx, 100).map((m) => `#${m.id} ${c.d(m.kind.padEnd(10))} ×${m.strength.toFixed(1)} ${m.title ? c.b(m.title) + " " : ""}${m.text.slice(0, 120)}`).join("\n") || "empty");
+      const silent = B.silentMemories(ctx);
+      return console.log(listMemories(ctx, 100).map((m) => `#${m.id} ${c.d(m.kind.padEnd(10))} ×${m.strength.toFixed(1)} ${silent.has(m.id) ? c.y(`(${silent.get(m.id)}) `) : ""}${m.title ? c.b(m.title) + " " : ""}${m.text.slice(0, 120)} ${c.d(`· ${new Date(m.created_at * 1000).toISOString().slice(0, 10)}, ${B.writtenBy(m.origin)}`)}`).join("\n") || "empty");
     }
     case "task": {
       const [sub, ...a] = pos;
@@ -720,11 +795,22 @@ async function main() {
         return console.log(`global tools and skills are ${name} in this workspace`);
       }
       if (sub === "show") return console.log(toolSource(ctx, name));
-      if (sub === "approve") { setToolStatus(ctx, name, "active", !!f.global); return console.log(`${name} active`); }
+      if (sub === "approve") {
+        const everywhere = !!f.global;
+        let r = await approveTool(ctx, name, { everywhere, print: typeof f.code === "string" ? f.code : undefined });
+        if (r.status === "shown") {
+          console.log(`${c.y(`${name} was changed on disk after it was approved.`)} It passes the checks and its own examples. It may: ${r.may.join(", ")}. This is the code now:\n\n${r.shown.trimEnd()}`);
+          if (!process.stdin.isTTY) return console.log(c.d(`\nIf this is right: meelin forge approve ${name} --code ${r.print}`));
+          if (!(await confirmTty(`Approve this code of ${name}?`, undefined, "⚠"))) return console.log(`${name} stays switched off`);
+          r = await approveTool(ctx, name, { everywhere, print: r.print });
+          if (r.status === "shown") throw new Error(`${name} changed again in the meantime; nothing was approved`);
+        }
+        return console.log(`${name} active`);
+      }
       if (sub === "reject") { setToolStatus(ctx, name, "rejected"); const t = listForged(ctx).find((t) => t.name === name); return console.log(t?.status === "active" ? `${name}: new version rejected, v${t.version} stays in use` : `${name} rejected`); }
       if (sub === "disable") { setToolStatus(ctx, name, "disabled", !!f.global); return console.log(`${name} disabled`); }
       if (sub === "rollback") { rollbackTool(ctx, name); return console.log(`${name} rolled back`); }
-      return console.log(listForged(ctx).map((t) => `${t.name.padEnd(24)} v${t.version} ${t.status.padEnd(9)} ${t.home.padEnd(9)} [${t.capabilities.join(",")}] runs=${t.stats.n} ok=${t.stats.ok}${t.candidate ? c.y(`  v${t.candidate.version} waits for approval`) : ""}`).join("\n") || "no forged tools");
+      return console.log(listForged(ctx).map((t) => `${t.name.padEnd(24)} v${t.version} ${t.status === "changed" ? c.r("changed".padEnd(9)) : t.status.padEnd(9)} ${t.home.padEnd(9)} [${t.capabilities.join(",")}] runs=${t.stats.n} ok=${t.stats.ok}${t.candidate ? c.y(`  v${t.candidate.version} waits for approval`) : ""}${t.status === "changed" ? c.y("  its file was changed on disk: it does not run until you approve it") : ""}`).join("\n") || "no forged tools");
     }
     case "skills":
       if (pos[0] === "keep") { moveSkill(ctx, pos[1], home(pos[2])); return console.log(`${pos[1]} is now kept in ${pos[2] === "global" ? "your Meelin home, for every workspace" : "this repo"}`); }

@@ -7,8 +7,11 @@
  * Skills live in .meelin/skills/<name>/SKILL.md (frontmatter: name, description, status, version, author).
  * A person can keep either in the Meelin home instead (tools/, skills/, with its own brain.db), for every workspace.
  * Nothing is ever kept inside the installed package, so updating Meelin cannot touch it.
+ *
+ * An approval is for exact code: a fingerprint of the files and permissions is kept in the brain and checked before every
+ * run. A tool whose files were changed on disk does not run until a person has seen and approved the new code.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, platform } from "node:os";
 import { join } from "node:path";
 import { sandboxAvailable } from "./sandbox";
@@ -156,6 +159,52 @@ export async function execTool(
   return { ok: code === 0, out: text, ms: Math.round(performance.now() - t0) };
 }
 
+/* ------------------------------------------------------------------ approval is for exact code */
+
+/** What an approval covers: every file of the tool (a script can load a file next to it) and what it may do. */
+export function fingerprint(dir: string, spec: { language: string; capabilities: Capability[]; parameters?: any }): string {
+  const h = new Bun.CryptoHasher("sha256");
+  h.update(JSON.stringify([spec.language, [...spec.capabilities].sort(), spec.parameters ?? null]));
+  for (const f of toolFiles(dir)) { const b = readFileSync(join(dir, f)); h.update(`\n${f} ${b.length}\n`); h.update(b); }
+  return h.digest("hex");
+}
+/** tool.json is left out: what counts at run time is the copy in the brain, not the one on disk. */
+function toolFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return (readdirSync(dir, { recursive: true }) as string[]).map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => f !== "tool.json" && !/(^|\/)\.DS_Store$/.test(f) && !isVersion(f.split("/")[0]) && !statSync(join(dir, f)).isDirectory()).sort();
+}
+/** Fingerprints by version. */
+type Prints = Record<string, string>;
+function prints(at: Ctx, row: any): Prints {
+  if (row.prints) return JSON.parse(row.prints);
+  // Tools from before fingerprints existed: what is there now is what was in use. This happens once.
+  const dir = join(toolsDir(at), row.name), out: Prints = {}, db = openDb(at);
+  const add = (v: number | string, d: string, spec: any) => { try { if (toolFiles(d).length) out[v] = fingerprint(d, spec); } catch {} };
+  add(row.version, dir, JSON.parse(row.spec));
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (/^v\d+$/.test(f)) try { add(f.slice(1), join(dir, f), JSON.parse(readFileSync(join(dir, f, "tool.json"), "utf8"))); } catch {}
+  if (row.candidate) { const n = JSON.parse(row.candidate); add(n.version, join(dir, "next"), n.spec); }
+  savePrints(at, row.name, out);
+  return out;
+}
+const savePrints = (at: Ctx, name: string, p: Prints) => openDb(at).query("UPDATE forged_tools SET prints=? WHERE name=?").run(JSON.stringify(p), name);
+const matches = (dir: string, spec: any, print: string | undefined) => { try { return !!print && fingerprint(dir, spec) === print; } catch { return false; } };
+const CHANGED = (name: string) => `The code of ${name} was changed on disk after it was approved, so it does not run. A person can look at it and approve it: meelin forge approve ${name}`;
+
+/** Tell the person once per change: a notification and a card on the board. */
+function tellChanged(ctx: Ctx, at: Ctx, row: any, dir: string) {
+  const db = openDb(ctx), key = `forge.changed.${row.name}`;
+  let now = "gone"; try { now = fingerprint(dir, JSON.parse(row.spec)); } catch {}
+  if (kvGet(db, key) === now) return;
+  kvSet(db, key, now);
+  emit(db, "forge.changed", { name: row.name, version: row.version });
+  import("./tasks").then(({ createTask }) => createTask(ctx, {
+    title: `Changed on disk: tool ${row.name}`,
+    body: `The code of **${row.name}** v${row.version} is not what was approved, so it does not run.\n\nLook at it and approve it: \`meelin forge approve ${row.name}\`, or the Tools page. If you did not change it, find out who did: \`${dir}\``,
+    status: "review", auto: 0, source: "agent", labels: ["forge", "approval"], external_ref: `forge-approve:${row.name}:v${row.version}:${now.slice(0, 12)}`,
+  })).catch(() => {});
+}
+
 /* ------------------------------------------------------------------ propose / test / approve */
 
 function toolsDir(ctx: Ctx) { return join(ctx.dir, "tools"); }
@@ -190,6 +239,29 @@ function install(from: string, dir: string, current?: number) {
 }
 const closeCard = (ctx: Ctx, name: string) => openDb(ctx).query("UPDATE tasks SET status='done', updated_at=unixepoch() WHERE status='review' AND external_ref LIKE ?").run(`forge-approve:${name}:v%`);
 
+/** Run a tool's own examples in the sandbox. */
+async function testTool(ctx: Ctx, stage: string, spec: any): Promise<TestReport> {
+  // Write-capable tools are tested against a throwaway copy of the repo.
+  let testCwd = ctx.root, scratch: string | null = null;
+  if (spec.capabilities.includes("write")) {
+    scratch = mkdtempSync(join(tmpdir(), "meelin-forge-ws-"));
+    const r = Bun.spawnSync(["git", "worktree", "add", "--detach", scratch], { cwd: ctx.root });
+    if (r.exitCode !== 0) cpSync(ctx.root, scratch, { recursive: true, filter: (s) => !/\/(node_modules|\.git|\.meelin)(\/|$)/.test(s) });
+    testCwd = scratch;
+  }
+  const results: TestReport["results"] = [];
+  for (const ex of spec.examples.slice(0, 8)) {
+    const r = await execTool(ctx, stage, spec, ex.args, testCwd, 30_000);
+    const ok = r.ok && r.out.includes(String(ex.expect_contains));
+    results.push({ args: ex.args, ok, ms: r.ms, output: r.out.slice(0, 800), ...(ok ? {} : { expected_contains: ex.expect_contains, why: !r.ok ? "script exited non-zero (see [stderr])" : !r.out.trim() ? "script printed nothing to stdout" : "stdout does not contain expect_contains" }) } as any);
+  }
+  if (scratch) {
+    Bun.spawnSync(["git", "worktree", "remove", "--force", scratch], { cwd: ctx.root });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  return { ok: results.every((r) => r.ok), sandboxed: !!sandboxAvailable() && ctx.config.forge.sandbox, results };
+}
+
 export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: string; status: string; version: number; gate: GateReport; tests?: TestReport; next: string }> {
   const db = openDb(ctx);
   const gate = staticGate(p);
@@ -210,25 +282,13 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   writeFileSync(join(stage, "tool.json"), JSON.stringify(spec, null, 2));
   writeFileSync(join(stage, `run.${EXT[p.language]}`), p.code);
 
-  // Write-capable tools are tested against a throwaway copy of the repo.
-  let testCwd = ctx.root, scratch: string | null = null;
-  if (p.capabilities.includes("write")) {
-    scratch = mkdtempSync(join(tmpdir(), "meelin-forge-ws-"));
-    const r = Bun.spawnSync(["git", "worktree", "add", "--detach", scratch], { cwd: ctx.root });
-    if (r.exitCode !== 0) cpSync(ctx.root, scratch, { recursive: true, filter: (s) => !/\/(node_modules|\.git|\.meelin)(\/|$)/.test(s) });
-    testCwd = scratch;
+  const print = fingerprint(stage, spec), tests = await testTool(ctx, stage, spec);
+  if (tests.ok && fingerprint(stage, spec) !== print) { // what gets installed must be what was checked and shown
+    rmSync(stage, { recursive: true, force: true });
+    gate.ok = false; gate.problems.push("the tool changed its own files while it was tested");
+    emit(db, "forge.rejected", { name: p.name, problems: gate.problems });
+    return { name: p.name, status: "rejected", version: prev?.version ?? 0, gate, next: "Fix the problems and call forge_tool again." };
   }
-  const results: TestReport["results"] = [];
-  for (const ex of p.examples.slice(0, 8)) {
-    const r = await execTool(ctx, stage, spec, ex.args, testCwd, 30_000);
-    const ok = r.ok && r.out.includes(String(ex.expect_contains));
-    results.push({ args: ex.args, ok, ms: r.ms, output: r.out.slice(0, 800), ...(ok ? {} : { expected_contains: ex.expect_contains, why: !r.ok ? "script exited non-zero (see [stderr])" : !r.out.trim() ? "script printed nothing to stdout" : "stdout does not contain expect_contains" }) } as any);
-  }
-  if (scratch) {
-    Bun.spawnSync(["git", "worktree", "remove", "--force", scratch], { cwd: ctx.root });
-    rmSync(scratch, { recursive: true, force: true });
-  }
-  const tests: TestReport = { ok: results.every((r) => r.ok), sandboxed: !!sandboxAvailable() && ctx.config.forge.sandbox, results };
 
   let status: string;
   if (!tests.ok) status = "failed";
@@ -239,7 +299,7 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
 
   // Install (keeping history) only if tests passed. An approved version stays in use until a person approves its successor.
   const own = toolRow(ctx, p.name), waiting = status === "pending" && own?.status === "active";
-  const report = JSON.stringify({ gate, tests });
+  const report = JSON.stringify({ gate, tests }), known = own ? prints(ctx, own) : {}; // read before the files change
   if (tests.ok) {
     const dir = join(toolsDir(ctx), p.name);
     if (waiting) putFiles(stage, join(dir, "next"));
@@ -248,19 +308,19 @@ export async function forgeTool(ctx: Ctx, p: ToolProposal): Promise<{ name: stri
   rmSync(stage, { recursive: true, force: true });
 
   // A failed update must leave the installed version and its permissions intact.
-  if (waiting) db.query("UPDATE forged_tools SET candidate=?, updated_at=unixepoch() WHERE name=?").run(JSON.stringify({ version, capabilities: p.capabilities, spec, report: JSON.parse(report), author: p.author ?? null }), p.name);
+  if (waiting) db.query("UPDATE forged_tools SET candidate=?, updated_at=unixepoch() WHERE name=?").run(JSON.stringify({ version, capabilities: p.capabilities, spec, report: JSON.parse(report), author: p.author ?? null, print }), p.name);
   else if (tests.ok || !prev) db.query(
-    `INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author) VALUES (?,?,?,?,?,?,?)
+    `INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author, prints) VALUES (?,?,?,?,?,?,?,?)
      ON CONFLICT(name) DO UPDATE SET version=excluded.version, status=excluded.status, capabilities=excluded.capabilities,
-       spec=excluded.spec, report=excluded.report, author=excluded.author, candidate=NULL, updated_at=unixepoch()`,
-  ).run(p.name, tests.ok ? version : prev?.version ?? 0, status, JSON.stringify(p.capabilities), JSON.stringify(spec), report, p.author ?? null);
+       spec=excluded.spec, report=excluded.report, prints=excluded.prints, author=excluded.author, candidate=NULL, updated_at=unixepoch()`,
+  ).run(p.name, tests.ok ? version : prev?.version ?? 0, status, JSON.stringify(p.capabilities), JSON.stringify(spec), report, p.author ?? null, JSON.stringify(tests.ok ? { ...known, [version]: print } : known));
 
   if (status === "pending") {
     const { createTask } = await import("./tasks");
     createTask(ctx, {
       title: `Approve forged tool: ${p.name} v${version}`,
       body: `**${p.description}**\n\nCapabilities: \`${p.capabilities.join(", ")}\`\nAuthor: ${p.author ?? "?"}\nSandboxed tests: ${tests.sandboxed ? "yes" : "NO (no OS sandbox available)"}\n\n` +
-        `Tests:\n${results.map((r) => `- ${r.ok ? "✅" : "❌"} ${JSON.stringify(r.args)} (${r.ms}ms)`).join("\n")}\n\n` +
+        `Tests:\n${tests.results.map((r) => `- ${r.ok ? "✅" : "❌"} ${JSON.stringify(r.args)} (${r.ms}ms)`).join("\n")}\n\n` +
         "```" + p.language + "\n" + p.code.slice(0, 6000) + "\n```\n\nApprove: `meelin forge approve " + p.name + "` or the Forge tab.",
       status: "review", auto: 0, source: "agent", labels: ["forge", "approval"], external_ref: `forge-approve:${p.name}:v${version}`,
     });
@@ -289,12 +349,14 @@ export function setToolStatus(ctx: Ctx, name: string, status: "active" | "reject
     if (status === "active" && t.row.status !== "active") throw new Error(`${name} is switched off for every workspace; enable it with --global`);
     return emit(openDb(ctx), `forge.${status}`, { name });
   }
+  const dir = join(toolsDir(t.at), name), ok = prints(t.at, t.row);
   if (status === "active") {
+    if (!matches(next ? join(dir, "next") : dir, next?.spec ?? JSON.parse(t.row.spec), next ? next.print ?? ok[next.version] : ok[t.row.version])) throw new Error(CHANGED(name));
     const tests = (next?.report ?? JSON.parse(t.row.report ?? "{}")).tests;
     if (!tests?.ok || !tests.sandboxed) throw new Error("Activation requires passing sandbox tests");
   }
-  const dir = join(toolsDir(t.at), name);
   if (next && status === "active") {
+    savePrints(t.at, name, { ...ok, [next.version]: next.print ?? ok[next.version] });
     install(join(dir, "next"), dir, t.row.version);
     db.query("UPDATE forged_tools SET version=?, capabilities=?, spec=?, report=?, author=? WHERE name=?").run(next.version, JSON.stringify(next.capabilities), JSON.stringify(next.spec), JSON.stringify(next.report), next.author, name);
   }
@@ -309,12 +371,47 @@ export function setToolStatus(ctx: Ctx, name: string, status: "active" | "reject
   if (status === "active" && t.home === "workspace" && ctx.config.forge.keepIn === "global" && globalCtx(ctx)) moveTool(ctx, name, "global");
 }
 
+/**
+ * A person approves a tool. When its code is no longer what was tested, it is checked and tested again first, and the
+ * code comes back in `shown`: the person has to look at it and approve once more with its `print`, so a yes counts for exactly that code.
+ */
+export async function approveTool(ctx: Ctx, name: string, o: { everywhere?: boolean; print?: string } = {}): Promise<{ status: "active" } | { status: "shown"; shown: string; print: string; may: Capability[] }> {
+  const t = whereTool(ctx, name);
+  if (!t) throw new Error(`No forged tool ${name}`);
+  const next = t.row.candidate ? JSON.parse(t.row.candidate) : null, version: number = next?.version ?? t.row.version, spec = next?.spec ?? JSON.parse(t.row.spec);
+  const top = join(toolsDir(t.at), name), dir = next ? join(top, "next") : top, ok = prints(t.at, t.row), file = `run.${EXT[spec.language as keyof typeof EXT]}`;
+  if (!matches(dir, spec, next?.print ?? ok[version])) {
+    if (!existsSync(join(dir, file))) throw new Error(`${file} of ${name} is gone. Bring it back in ${dir}, or: meelin forge ${t.row.version > 1 ? "rollback" : "reject"} ${name}`);
+    const extra = toolFiles(dir).filter((f) => f !== file);
+    const stage = mkdtempSync(join(tmpdir(), `meelin-forge-${name}-`));
+    try {
+      cpSync(join(dir, file), join(stage, file));
+      const print = fingerprint(stage, spec), code = readFileSync(join(stage, file), "utf8");
+      const gate = staticGate({ ...structuredClone(spec), code });
+      gate.problems = [...gate.problems.filter((x) => !x.startsWith("name collides")), ...(extra.length ? [`files that do not belong to the tool: ${extra.join(", ")}`] : [])];
+      if (!ctx.config.forge.sandbox || !sandboxAvailable()) gate.problems.push("it cannot be tested without an enabled OS sandbox");
+      if (gate.problems.length) throw new Error(`${name} was changed on disk and stays switched off: ${gate.problems.join("; ")}`);
+      const tests = await testTool(ctx, stage, spec);
+      if (!tests.ok || fingerprint(stage, spec) !== print) throw new Error(`${name} was changed on disk and stays switched off: its own examples fail with the new code`);
+      if (o.print !== print) return { status: "shown", shown: code, print, may: spec.capabilities };
+      const report = { gate: { ...gate, ok: true }, tests };
+      savePrints(t.at, name, { ...ok, [version]: print });
+      if (next) openDb(t.at).query("UPDATE forged_tools SET candidate=? WHERE name=?").run(JSON.stringify({ ...next, report, print }), name);
+      else openDb(t.at).query("UPDATE forged_tools SET report=? WHERE name=?").run(JSON.stringify(report), name);
+      closeCard(ctx, name);
+    } finally { rmSync(stage, { recursive: true, force: true }); }
+  }
+  setToolStatus(ctx, name, "active", o.everywhere);
+  return { status: "active" };
+}
+
 export function rollbackTool(ctx: Ctx, name: string) {
   const t = whereTool(ctx, name);
   const dir = t && join(toolsDir(t.at), name), hist = dir && join(dir, `v${t.row.version - 1}`);
   if (!t || !existsSync(hist!)) throw new Error("No previous version");
+  const spec = JSON.parse(readFileSync(join(hist!, "tool.json"), "utf8"));
+  if (!matches(hist!, spec, prints(t.at, t.row)[t.row.version - 1])) throw new Error(`v${t.row.version - 1} of ${name} was changed on disk since it was in use, so it cannot be brought back`);
   putFiles(hist!, dir!);
-  const spec = JSON.parse(readFileSync(join(dir!, "tool.json"), "utf8"));
   // Permissions go back together with the code.
   openDb(t.at).query("UPDATE forged_tools SET version=?, spec=?, capabilities=?, status='active', updated_at=unixepoch() WHERE name=?").run(t.row.version - 1, JSON.stringify(spec), JSON.stringify(spec.capabilities), name);
   emit(openDb(ctx), "forge.rollback", { name, version: t.row.version - 1 });
@@ -328,15 +425,17 @@ export function moveTool(ctx: Ctx, name: string, to: Home): { version: number } 
   if (t.home === to) throw new Error(`${name} is already kept in the ${to === "global" ? "Meelin home" : "workspace"}`);
   if (t.row.status !== "active") throw new Error(`${name} is ${t.row.status}; only an active tool can be moved`);
   if (t.row.candidate) throw new Error(`${name} has a new version waiting; approve or reject it first`);
-  const dest = to === "global" ? g : ctx, had = openDb(dest).query("SELECT version, status FROM forged_tools WHERE name=?").get(name) as any;
+  const from = join(toolsDir(t.at), name);
+  if (!matches(from, JSON.parse(t.row.spec), prints(t.at, t.row)[t.row.version])) throw new Error(CHANGED(name));
+  const dest = to === "global" ? g : ctx, had = openDb(dest).query("SELECT * FROM forged_tools WHERE name=?").get(name) as any;
   // Another project may have put a different tool there under this name: that one stays in its history.
   const version = Math.max(t.row.version, had && had.status !== "moved" ? had.version + 1 : 0);
-  const from = join(toolsDir(t.at), name), dir = join(toolsDir(dest), name), spec = { ...JSON.parse(t.row.spec), version };
+  const old = had ? prints(dest, had) : {}, dir = join(toolsDir(dest), name), spec = { ...JSON.parse(t.row.spec), version };
   install(from, dir, had?.version);
   writeFileSync(join(dir, "tool.json"), JSON.stringify(spec, null, 2));
-  openDb(dest).query(`INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author) VALUES (?,?,'active',?,?,?,?)
-    ON CONFLICT(name) DO UPDATE SET version=excluded.version, status='active', capabilities=excluded.capabilities, spec=excluded.spec, report=excluded.report, author=excluded.author, candidate=NULL, updated_at=unixepoch()`)
-    .run(name, version, t.row.capabilities, JSON.stringify(spec), t.row.report, t.row.author);
+  openDb(dest).query(`INSERT INTO forged_tools(name, version, status, capabilities, spec, report, author, prints) VALUES (?,?,'active',?,?,?,?,?)
+    ON CONFLICT(name) DO UPDATE SET version=excluded.version, status='active', capabilities=excluded.capabilities, spec=excluded.spec, report=excluded.report, author=excluded.author, prints=excluded.prints, candidate=NULL, updated_at=unixepoch()`)
+    .run(name, version, t.row.capabilities, JSON.stringify(spec), t.row.report, t.row.author, JSON.stringify({ ...old, [version]: fingerprint(dir, spec) }));
   openDb(t.at).query("UPDATE forged_tools SET status='moved', updated_at=unixepoch() WHERE name=?").run(name);
   switchHere(ctx, `tool:${name}`, true);
   emit(openDb(ctx), "forge.moved", { name, version, to });
@@ -345,7 +444,12 @@ export function moveTool(ctx: Ctx, name: string, to: Home): { version: number } 
 
 export function listForged(ctx: Ctx) {
   const g = ctx.config.forge.useGlobal ? globalCtx(ctx) : null, off = offHere(ctx);
-  const rows = (at: Ctx, home: Home) => (openDb(at).query("SELECT name, version, status, capabilities, spec, report, author, candidate, updated_at FROM forged_tools WHERE status!='moved' ORDER BY updated_at DESC").all() as any[]).map((r) => ({ ...r, home }));
+  const rows = (at: Ctx, home: Home) => (openDb(at).query("SELECT name, version, status, capabilities, spec, report, author, candidate, prints, updated_at FROM forged_tools WHERE status!='moved' ORDER BY updated_at DESC").all() as any[]).map((r) => {
+    const dir = join(toolsDir(at), r.name), changed = r.status === "active" && !matches(dir, JSON.parse(r.spec), prints(at, r)[r.version]);
+    if (changed && toolFiles(dir).length) tellChanged(ctx, at, r, dir);
+    const { prints: _, ...rest } = r;
+    return { ...rest, ...(changed ? { status: "changed" } : {}), home };
+  });
   const own = rows(ctx, "workspace"), names = new Set(own.map((r) => r.name));
   return [...own, ...(g ? rows(g, "global").filter((r) => !names.has(r.name)) : [])].map((r) => {
     const stats = openDb(ctx).query("SELECT COUNT(*) n, COALESCE(SUM(ok),0) ok, CAST(AVG(ms) AS INT) ms FROM tool_runs WHERE tool=?").get(r.name) as any;
@@ -361,7 +465,8 @@ export function toolSource(ctx: Ctx, name: string): string {
   const dir = join(toolsDir(t.at), t.row.name);
   const show = (spec: any, from: string) => { const file = `run.${EXT[spec.language as keyof typeof EXT]}`; return `${JSON.stringify(spec, null, 2)}\n\n--- ${file}\n${readFileSync(join(from, file), "utf8")}`; };
   const next = t.row.candidate && JSON.parse(t.row.candidate);
-  return show(JSON.parse(t.row.spec), dir) + (next ? `\n\n=== v${next.version}, waiting for a person's approval ===\n${show(next.spec, join(dir, "next"))}` : "");
+  const changed = t.row.status === "active" && !matches(dir, JSON.parse(t.row.spec), prints(t.at, t.row)[t.row.version]);
+  return (changed ? `=== ${CHANGED(t.row.name)} ===\n` : "") + show(JSON.parse(t.row.spec), dir) + (next ? `\n\n=== v${next.version}, waiting for a person's approval ===\n${show(next.spec, join(dir, "next"))}` : "");
 }
 
 /** Active forged tools as runnable Tool objects with telemetry + auto-disable. */
@@ -377,6 +482,9 @@ export function forgedTools(ctx: Ctx): Tool[] {
       spec: { name: spec.name, description: `${spec.description} (forged v${spec.version})`, parameters: spec.parameters },
       async run(args: any, env: ToolEnv) {
         if (tool.caps.includes("write") && ctx.config.approval === "readonly") throw new Error("readonly mode");
+        // Checked again right before it runs: the file may have changed since the list of tools was made.
+        const at = r.home === "global" ? g! : ctx, row = toolRow(at, r.name);
+        if (!row || row.version !== r.version || !matches(dir, spec, prints(at, row)[r.version])) throw new Error(CHANGED(r.name));
         const res = await execTool(ctx, dir, spec, args, env.cwd);
         db.query("INSERT INTO tool_runs(tool, version, ok, ms, session_id) VALUES (?,?,?,?,?)").run(spec.name, spec.version, res.ok ? 1 : 0, res.ms, env.sessionId ?? null);
         checkHealth(ctx, spec.name);

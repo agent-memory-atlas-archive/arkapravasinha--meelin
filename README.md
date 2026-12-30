@@ -125,6 +125,8 @@ meelin skills keep <skill> global      # the same for skills
 
 The Forge page in the dashboard has the same controls.
 
+**An approval is for exact code.** Meelin keeps a fingerprint of a tool's files and permissions. If they change, by an agent or by hand, the tool stops running until you look at the change and approve it: `/tools approve <tool>` or the Forge page. This covers tools, not skills, and not project files that a tool's script loads itself. Tools from before this check are taken as they are the first time they are used.
+
 ## Features
 
 ![Demo. Two cards are added to the board, two agents plan, code, test and review them side by side, and the user looks at the changes and merges one](https://raw.githubusercontent.com/arkapravasinha/meelin/main/docs/images/demo-board.gif)
@@ -227,10 +229,15 @@ Ask for parallel helpers, or let the agent decide. Each one has its own context,
 - **Files and pictures:** `@` and a few letters finds a file. Ctrl-V adds the picture on the clipboard, as does `/paste`; you can also drag a picture into the terminal. Meelin draws it so that you see what you send: in full quality in iTerm2, WezTerm, Kitty, Ghostty and terminals that know Sixel (such as Windows Terminal), and built from small character shapes elsewhere. `/picture` opens it in full size. It stays with the chat (in `.meelin/pictures`, on your computer) for later questions. The model must be able to see pictures.
 - **Loops and specs:** `/loop "make the tests pass" --until "bun test"` and `/spec` run right in the chat. The conversation knows what they did, and `/undo` takes their changes back, a round at a time.
 - **Plan first:** `/plan <task>`, then say yes, or say what should be different.
+- **What changed:** after an answer that changed files, the chat lists them with their added and removed lines, and shows a short diff right there. `/diff` shows everything not committed yet, `/diff last` only the last message, `/diff branch` everything since the branch started, `/diff src/cart.ts` one file; `--stat` leaves out the lines. The dashboard has the same under Changes.
+- **Branches and worktrees:** the first line of the chat and `/status` name the branch. `/worktree` lists the checkouts of the project, `/worktree new fix-login` makes a second one next to it on its own branch, `/worktree rm fix-login` removes it (the branch stays; uncommitted work is never thrown away). Agents can list and compare worktrees, and ask you before they make or remove one.
+- **Context length:** the chat starts by saying how much the model takes in right now. With Ollama that is what the model was loaded with, often far less than it could take, and Meelin warns below 16k tokens. Before the model is loaded it says "unknown" and tells you after the first answer. For other local servers it is unknown unless you set `agent.contextTokens`.
+- **Which memories were used:** a line under your message names the notes the agent got. `/memory used` shows each one with its date, who wrote it, its branch and why it was picked; `/memory show|edit|off|on|forget <id>` changes it. A note about a file or function that is not in the current checkout, for example after a branch switch, is marked and goes last until the code is there again.
 - **Take back:** `/undo` returns the files to how they were before the last message, and `/redo` brings the changes back. Your own edits since then stay; if they touch the same lines, nothing is changed. It needs git, and does not cover what a command did outside the project.
 - **Old chats:** `/chats` lists them, `/resume 2` goes on with one. `meelin chat --continue` opens the last one. Long chats are summarized on their own, or now with `/compact`.
 - **Stop and leave:** Ctrl-C stops the reply and the commands it started, and the chat stays open. `exit`, `/exit` or Ctrl-D leaves.
 - **No animation:** set `MEELIN_NO_ANIMATION=1`.
+- **Simple terminals:** with `TERM=dumb`, or on a terminal that does not report its size (most serial consoles), the chat prints plain lines: no colors, no spinner, no list under the prompt. `MEELIN_PLAIN=1` asks for that anywhere, `MEELIN_PLAIN=0` turns it off, `NO_COLOR` removes only the colors. Editing a line still needs a terminal that understands the basic cursor codes (VT100). Tested with simulated terminals, not on serial hardware.
 
 </details>
 

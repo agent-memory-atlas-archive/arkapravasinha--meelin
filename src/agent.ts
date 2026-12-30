@@ -13,7 +13,8 @@ import { chat, resolveModel, type Msg, type ToolSpec, type ToolCall } from "./pr
 import type { Delta } from "./stream";
 import { allTools, safePath, type ToolEnv } from "./tools";
 import { selectTools } from "./toolindex";
-import { recall, formatMemories } from "./brain";
+import { headOf } from "./place";
+import { recall, formatMemories, usedMemory, type Memory } from "./brain";
 import { search } from "./search";
 import { decide, requestApproval, waitForDecision } from "./approvals";
 import { refreshGuides, rootInstructions, staleRefs } from "./agentsmd";
@@ -139,12 +140,11 @@ function repoOverview(cwd: string): string {
   return `Repository: ${basename(cwd)}\nTop-level: ${names.join(", ")}`;
 }
 
-async function buildSystem(ctx: Ctx, role: string, prompt: string, taskId: number | undefined, cwd: string, skills: { name: string; description: string }[], extra?: string) {
+async function buildSystem(ctx: Ctx, role: string, prompt: string, taskId: number | undefined, cwd: string, skills: { name: string; description: string }[], mem: Memory[], extra?: string) {
   const parts = [CORE, [ROLE_PROMPTS[role] ?? "", ctx.config.agent.disabledTools?.includes("code_graph") ? "" : GRAPH_HINTS[role] ?? ""].filter(Boolean).join(" "), `# Environment\nPlatform: ${process.platform}. Shell: ${process.platform === "win32" ? "Git Bash or PowerShell" : "sh"}. Today: ${new Date().toISOString().slice(0, 10)}.`, repoOverview(cwd)].filter(Boolean);
   // Project instructions (open standard + common harness files), human-owned and always loaded.
   parts.push(...rootInstructions(ctx.root));
-  const mem = recall(ctx, prompt, ctx.config.agent.recallK, undefined, { rules: true });
-  if (mem.length) parts.push(`## What you learned before (memories; a higher # was stored later)\n${formatMemories(mem)}`);
+  if (mem.length) parts.push(`## Notes from earlier work (a higher # was stored later)\nEach says when it was written and by whom. Keep to preferences and decisions, but a note can be out of date: the user's request, AGENTS.md and the code as it is now win over it. If you leave a decision aside for that reason, say so. One marked NOT IN THIS CHECKOUT is about code that is on another branch or was removed: do not rely on it, look first.\n${formatMemories(mem)}`);
   const hits = await search(ctx, prompt, { k: ctx.config.agent.searchK });
   if (hits.length)
     parts.push(
@@ -169,7 +169,7 @@ The user wants a plan before anything changes. You can only look, not change. Fi
 what you will change and where (path:line), in which order, how you will check it, and what is risky or unclear. Ask about a decision only the user can make. Do not write the code itself.`;
 
 /** Set when a terminal chat runs a command such as /loop: /undo in that chat then takes back its changes too. */
-const CHAT = process.env.MEELIN_CHAT;
+export const CHAT = process.env.MEELIN_CHAT;
 delete process.env.MEELIN_CHAT; // not for the programs that the agent starts
 const SCREENSHOT = "Screenshot(s) from the tool call above.";
 /** The database keeps the names of the pictures a person added. Screenshots taken by tools are not kept. */
@@ -190,9 +190,9 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
   const runId = opts.runId ?? `r-${crypto.randomUUID().slice(0, 8)}`;
 
   const s = db
-    .query("INSERT INTO sessions(task_id, role, model, prompt, reflected, thread) VALUES (?,?,?,?,?,?) RETURNING id")
+    .query("INSERT INTO sessions(task_id, role, model, prompt, reflected, thread, head) VALUES (?,?,?,?,?,?,?) RETURNING id")
     // A read-only helper's findings are in its caller's transcript: reflecting on both would pay twice.
-    .get(opts.taskId ?? null, role, `${model.provider}/${model.model}`, opts.prompt, opts.depth && opts.readonly ? 1 : 0, opts.depth || opts.taskId ? null : opts.threadId ?? null) as any;
+    .get(opts.taskId ?? null, role, `${model.provider}/${model.model}`, opts.prompt, opts.depth && opts.readonly ? 1 : 0, opts.depth || opts.taskId ? null : opts.threadId ?? null, JSON.stringify(headOf(cwd))) as any;
   const sessionId: number = s.id;
   const send = (e: AgUiEvent) => {
     const ev = { ...e, timestamp: Date.now() };
@@ -213,8 +213,10 @@ export async function runAgent(ctx: Ctx, opts: RunOpts): Promise<RunResult> {
   env.active = active;
   const hello = opts.depth ? null : await runHooks(ctx, "runStart", cwd, { prompt: opts.prompt, role });
   const extra = [opts.extraSystem, opts.plan ? PLAN_ONLY : "", hello?.out ? `## From the user's own hook\n${hello.out}` : ""].filter(Boolean).join("\n\n");
-  const system = await buildSystem(ctx, role, opts.prompt, opts.taskId, cwd, skills, extra);
-  tracer.end(retrieve, true, { tools: active.size, skills: skills.length, chars: system.length });
+  const mem = recall(ctx, opts.prompt, ctx.config.agent.recallK, undefined, { rules: true, cwd }), used = mem.map(usedMemory);
+  const system = await buildSystem(ctx, role, opts.prompt, opts.taskId, cwd, skills, mem, extra);
+  tracer.end(retrieve, true, { tools: active.size, skills: skills.length, chars: system.length, memories: used });
+  if (used.length) send({ type: "CUSTOM", name: "memories_used", value: used });
   const messages: Msg[] = [{ role: "system", content: system }, ...(opts.history ?? [])];
   const last = messages[messages.length - 1];
   if (!(last?.role === "user" && last.content === opts.prompt) && last?.role !== "tool") messages.push({ role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) });

@@ -49,7 +49,7 @@ test("everything Meelin can do is within reach of the terminal chat", () => {
   expect(all.filter((n) => !offered.has(n) && !not[n])).toEqual([]);
   // Each page of the dashboard has a command as well.
   const html = readFileSync(join(import.meta.dir, "../web/index.html"), "utf8"), at = html.indexOf("const PAGES"), pages = [...html.slice(at, html.indexOf("const DESC", at)).matchAll(/\["([a-z]+)","[A-Z]/g)].map((m) => m[1]);
-  const page: Record<string, string> = { home: "status", board: "tasks", jobs: "jobs", chat: "chats", specs: "spec", loops: "loop", approvals: "approvals", brain: "memory", search: "search", learning: "learn", forge: "tools", traces: "trace", commands: "help", settings: "settings" };
+  const page: Record<string, string> = { home: "status", board: "tasks", changes: "diff", jobs: "jobs", chat: "chats", specs: "spec", loops: "loop", approvals: "approvals", brain: "memory", search: "search", learning: "learn", forge: "tools", traces: "trace", commands: "help", settings: "settings" };
   expect(pages.length).toBeGreaterThan(10);
   for (const p of pages) expect(SLASH.map((s) => s.name)).toContain(page[p]);
 });

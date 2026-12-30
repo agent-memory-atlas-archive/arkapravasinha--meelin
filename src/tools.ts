@@ -248,7 +248,7 @@ export const BUILTIN: Tool[] = [
       const hits = await search(env.ctx, a.query, { k: a.k ?? 8, kinds: a.kinds });
       for (const h of hits) if (h.kind === "code") env.filesRead.add(h.source);
       // brain.searchAlways: every search also looks in the brain(s), so learned pitfalls surface next to the code.
-      const mem = env.ctx.config.brain?.searchAlways !== false && !a.kinds ? searchBrains(env.ctx, a.query, 4) : [];
+      const mem = env.ctx.config.brain?.searchAlways !== false && !a.kinds ? searchBrains(env.ctx, a.query, 4, undefined, env.cwd) : [];
       return formatHits(hits) + (mem.length ? `\n\n## From the brain\n${formatMemories(mem)}` : "");
     },
   },
@@ -256,7 +256,7 @@ export const BUILTIN: Tool[] = [
     core: true, caps: ["read"],
     spec: { name: "recall", description: "Search the brain: learned memories (facts, lessons, pitfalls, decisions, preferences) from this workspace, the global brain and every connected brain (other workspaces, shared @team brains). Results from other brains are marked with where they came from.", parameters: obj({ query: { type: "string" } }, ["query"]) },
     async run(a, env) {
-      const ms = searchBrains(env.ctx, a.query, 12);
+      const ms = searchBrains(env.ctx, a.query, 12, undefined, env.cwd);
       return ms.length ? formatMemories(ms) : "No memories yet.";
     },
   },
@@ -370,6 +370,26 @@ export const BUILTIN: Tool[] = [
     },
   },
   {
+    caps: ["read"], tags: ["git", "worktree", "branch", "checkout", "diff", "compare", "changes"],
+    spec: { name: "worktrees", description: "Branches checked out in git worktrees of this repository: list them (path, branch, changed files, card), or see what one of them changed since it left the main checkout.", parameters: obj({ op: { type: "string", enum: ["list", "diff"] }, branch: { type: "string", description: "for diff: branch of the worktree; empty for the current checkout" }, path: { type: "string", description: "for diff: only this file" } }, ["op"]) },
+    async run(a, env) {
+      const ctx = { ...env.ctx, root: env.cwd };
+      if (a.op !== "diff") { const { listTrees } = await import("./worktree"); return listTrees(ctx).map((t) => `${t.here ? "* " : "  "}${t.branch || `(no branch, ${t.commit})`}  ${t.path}  ${t.changed} changed files${t.task ? `  card #${t.task}` : ""}`).join("\n") || "Not a git repository."; }
+      const { changes, partOf } = await import("./changes"), r = await changes(ctx, { since: "branch", tree: a.branch || undefined });
+      const files = r.files.filter((f) => !SECRET_FILE.test(f.path) && (!a.path || f.path === a.path)); // read_file does not show those either
+      return cap(`${r.title}: ${files.length} files\n${files.map((f) => `${f.state} ${f.path} ${f.add === null ? "(not text)" : `+${f.add} -${f.del}`}`).join("\n")}\n\n${files.map((f) => partOf(r.patch, f.path)).join("")}`, 40_000);
+    },
+  },
+  {
+    caps: ["write", "exec"], tags: ["git", "worktree", "branch", "checkout", "create", "remove"],
+    spec: { name: "worktree_change", description: "Create a git worktree (a second checkout next to the project, on its own branch) or remove one; the branch stays. Only when the user asks for it. You keep working in the current checkout: tell the user where the new one is.", parameters: obj({ op: { type: "string", enum: ["create", "remove"] }, branch: { type: "string" } }, ["op", "branch"]) },
+    async run(a, env) {
+      const { addTree, removeTree } = await import("./worktree"), ctx = { ...env.ctx, root: env.cwd };
+      if (a.op === "remove") { const t = removeTree(ctx, String(a.branch)); return `Removed ${t.path}. Branch ${t.branch} is still there.`; }
+      const t = addTree(ctx, String(a.branch)); return `Created ${t.path} on branch ${t.branch}. The user can work there: cd "${t.path}" && meelin`;
+    },
+  },
+  {
     caps: ["write"], tags: ["memory", "learn", "note"],
     spec: {
       name: "remember",
@@ -377,7 +397,7 @@ export const BUILTIN: Tool[] = [
       parameters: obj({ kind: { type: "string", enum: MEMORY_KINDS }, text: { type: "string" }, files: { type: "array", items: { type: "string" } }, replaces: { type: "integer", description: "number of the note this one corrects" } }, ["kind", "text"]),
     },
     async run(a, env) {
-      const r = remember(env.ctx, { kind: a.kind, text: a.text, files: a.files, replaces: a.replaces, origin: `session:${env.sessionId}` });
+      const r = remember(env.ctx, { kind: a.kind, text: a.text, files: a.files, replaces: a.replaces, origin: `session:${env.sessionId}`, cwd: env.cwd });
       return !r.created ? `Already known: #${r.id}.` : `Remembered #${r.id}.${a.replaces != null ? ` It replaces #${a.replaces}.` : r.similar ? ` A similar older note stays: #${r.similar.id} "${r.similar.text.slice(0, 160)}". The new one is shown first from now on; nothing more to do.` : ""}`;
     },
   },

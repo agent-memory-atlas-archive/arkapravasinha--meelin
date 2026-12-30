@@ -116,6 +116,8 @@ gate → cards on the board → after approval, tracks success rate, rolls back 
    → search improves with use, no training required.
 5. **Recall**: every agent turn starts with top-K memories + top-K code hits for the task.
 6. **Human-readable**: `.meelin/MEMORY.md` regenerated — reviewable, committable, editable.
+- **Where a memory belongs** (`src/place.ts`): each note keeps the branch, commit, files and code names it was written about; notes from a session use the branch the session ran on. Every recall compares them with the files in the current checkout. When half or more is missing, the note ranks last, is marked `NOT IN THIS CHECKOUT` in the prompt and does not count as used. The check looks at the files and not at the branch name, so a note is trusted again after a merge. There is no expiry date: old notes only lose weight. Notes from other repositories cannot be checked.
+- **Which memories were used**: kept with the `retrieve` span and sent as the event `memories_used`.
 
 ## 5. Multi-agent collaboration
 
@@ -188,6 +190,7 @@ and **forge** a reusable tool. It only runs after the safety pipeline below.
   `forge.keepIn` picks where approved tools go, `forge.useGlobal` whether global ones are used here. A workspace config cannot set `keepIn` before it is trusted.
 - **People only**: approving, moving and switching tools, and changing settings. Deny rules cover the usual commands, and everything an agent starts carries `MEELIN_AGENT`,
   with which the CLI refuses these commands (`personOnly` in `src/approvals.ts`). The agent's shell is not sandboxed, so this is a guard and not a boundary.
+- **An approval is for exact code**: a hash over language, capabilities, parameters and all files of a tool, stored in the brain (`forged_tools.prints`), is checked when tools are listed and again right before each run. A mismatch blocks the tool, sends `forge.changed`, and needs a person's approval of exactly the code they were shown.
 
 ## 10. Safety (harness-wide)
 

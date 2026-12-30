@@ -27,7 +27,7 @@ export function frame(t: number): string[] {
 
 /** Can this terminal show it, and does the person want it? */
 export function canAnimate(out: Term, env: Record<string, string | undefined> = process.env): boolean {
-  return !!out.isTTY && (out.columns ?? 80) > WIDTH + 2 && env.TERM !== "dumb" && !env.CI && env.NO_COLOR === undefined && !env.MEELIN_NO_ANIMATION;
+  return !!out.isTTY && (out.columns || 80) > WIDTH + 2 && env.TERM !== "dumb" && !env.CI && env.NO_COLOR === undefined && !env.MEELIN_NO_ANIMATION;
 }
 
 export async function banner(out: Term, sleep: (ms: number) => Promise<unknown> = Bun.sleep): Promise<void> {

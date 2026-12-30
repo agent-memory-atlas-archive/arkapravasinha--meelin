@@ -53,11 +53,12 @@ export function personOnly(cmd: string, pos: string[]): boolean {
   if (cmd === "config") return !!sub && sub !== "get";
   if (cmd === "providers") return !!sub && !["ls", "list", "test"].includes(sub);
   if (cmd === "mcp") return !!sub && !["ls", "list", "test", "serve"].includes(sub);
-  if (cmd === "memory") return ["share", "promote", "forget"].includes(sub);
+  if (cmd === "memory") return ["share", "promote", "forget", "edit", "off", "on"].includes(sub);
   if (cmd === "brain") return !!sub && !["ls", "list", "search", "show", "status", "new"].includes(sub);
   if (cmd === "agents") return ["accept", "dismiss"].includes(sub);
   if (cmd === "spec") return ["approve", "build", "loop"].includes(sub);
   if (cmd === "loop") return true;
+  if (cmd === "worktree") return !!sub && !["ls", "list"].includes(sub);
   if (cmd === "tune") return sub === "reset";
   return false;
 }
@@ -75,6 +76,7 @@ export function decide(ctx: Ctx, tool: Tool, args: any): { decision: Decision; r
   for (const r of p.allow) if (matches(r, name, args)) return { decision: "allow", rule: r };
   // Asked about even in auto mode, unless one of your own allow rules covers it. Not in the ask list: settings saved earlier have their own.
   if (name === "pr_create") return { decision: "ask", rule: "opens a pull request" };
+  if (name === "worktree_change") return { decision: "ask", rule: "makes or removes a folder next to the project" };
   const readonly = tool.caps.every((c) => c === "read");
   if (readonly) return { decision: "allow" };
   if (ctx.config.approval === "readonly") return { decision: "deny", rule: "approval=readonly" };

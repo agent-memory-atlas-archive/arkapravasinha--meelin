@@ -15,7 +15,7 @@ import * as tasks from "./tasks";
 import { search } from "./search";
 import { listMemories, memoryGraph, getMemory, updateMemory, remember, forget, recall } from "./brain";
 import { listApprovals, resolveApproval } from "./approvals";
-import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, listSkills, setSkillStatus } from "./forge";
+import { listForged, approveTool, setToolStatus, rollbackTool, moveTool, moveSkill, listSkills, setSkillStatus } from "./forge";
 import { listPanels, upsertPanel, removePanel, getTheme, seedPanels, PANEL_KIT_CSS } from "./ui";
 import { runAgent } from "./agent";
 import { startWorkers, mergeTask, taskDiff } from "./orchestrator";
@@ -344,7 +344,8 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
     const [, name, action] = p.match(/tools\/([a-z0-9_]+)\/(\w+)$/)!;
     if (action === "rollback") rollbackTool(ctx, name);
     else if (action === "global" || action === "workspace") moveTool(ctx, name, action);
-    else setToolStatus(ctx, name, action === "approve" ? "active" : action === "reject" ? "rejected" : "disabled");
+    else if (action === "approve") return json({ ok: true, ...(await approveTool(ctx, name, { print: ((await body().catch(() => null)) as any)?.print })) });
+    else setToolStatus(ctx, name, action === "reject" ? "rejected" : "disabled");
     return json({ ok: true });
   }
   if (/^\/api\/forge\/skills\/[a-z0-9-]+\/(enable|disable|global|workspace)$/.test(p) && m === "POST") {
@@ -502,6 +503,13 @@ async function route(ctx: Ctx, req: Request, url: URL, p: string): Promise<Respo
   if (p === "/api/reflect" && m === "POST") return json({ reflected: await reflectPending(ctx, { force: true }) });
   if (p === "/api/evolve" && m === "POST") return json({ evolve: await evolve(ctx), trajectory: analyzeTrajectories(ctx) });
   if (p === "/api/index" && m === "POST") return json(await indexCode(ctx));
+  if (p === "/api/git") { const { listTrees, whereabouts } = await import("./worktree"); return json({ where: whereabouts(ctx.root), trees: listTrees(ctx) }); }
+  if (p === "/api/git/trees" && m === "POST") { const { addTree } = await import("./worktree"); return json(addTree(ctx, String(((await body()) as any).branch ?? ""))); }
+  if (p === "/api/git/trees/remove" && m === "POST") { const { removeTree } = await import("./worktree"); return json(removeTree(ctx, String(((await body()) as any).path ?? ""))); }
+  if (p === "/api/changes" && m === "GET") {
+    const since = url.searchParams.get("since"), d = await (await import("./changes")).changes(ctx, { since: since === "last" || since === "branch" ? since : "head", tree: url.searchParams.get("tree") || undefined });
+    return json({ ...d, patch: d.patch.slice(0, 2_000_000) });
+  }
   if (p === "/api/stats") {
     const db = openDb(ctx);
     const one = (sql: string) => (db.query(sql).get() as any)?.n ?? 0;
