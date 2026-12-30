@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 (2026-12-30)
+
+### New
+
+- Learning runs in a process of its own, so no answer waits for it (9a6abf5)
+- The full benchmark runs OpenAI Codex too and counts tokens with one meter for all (272e517)
+- Loops, specs, hooks, undo, saved chats, plans, pictures, spending limits and more, in the terminal and the dashboard (a0153c8)
+
+### Fixed and improved
+
+- On Windows, undo keeps line ends as they were and errors from language servers arrive (8ef14a4)
+- Meelin processes that run at the same time wait for each other instead of failing with 'database is locked' (80f25c3)
+- The benchmark's token meter survives connections that break off (d74c285)
+- --help after a command explains it instead of starting it (857239c)
+
 ## 0.3.2 (2026-12-29)
 
 ### Fixed and improved
