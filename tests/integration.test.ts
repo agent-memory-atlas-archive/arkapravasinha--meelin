@@ -112,6 +112,47 @@ describe("hooks", () => {
   }, 60000);
 });
 
+describe("learning", () => {
+  /** A model whose learning step waits until we let it go. */
+  const slow = () => {
+    let go = () => {}, asked = 0;
+    const gate = new Promise<void>((r) => { go = r; });
+    const m = model([{ text: "Hello there." }], async (b) => {
+      if (!said(b).includes("memory consolidation")) return "{}";
+      asked++; await gate;
+      return JSON.stringify({ memories: [{ kind: "fact", text: "The zebra module is written in Bun." }] });
+    });
+    return { m, go: () => go(), asked: () => asked };
+  };
+  const learned = async (w: ReturnType<typeof world>) => (await w.run(["memory", "ls"])).out.includes("zebra module");
+
+  test("an answer does not wait for it: a process of its own finishes it", async () => {
+    const s = slow(), w = world({}, s.m), r = await w.run(["run", "hi", "--json"], undefined, { CI: "" });
+    expect(last(r.out).text).toContain("Hello there.");
+    await until(() => s.asked());
+    expect(await learned(w)).toBe(false);
+    s.go();
+    await until(() => learned(w));
+    expect(s.asked()).toBe(1);
+  }, 60000);
+  test("--learn-now and build machines wait for it", async () => {
+    for (const [args, env] of [[["--learn-now"], { CI: "" }], [[], { CI: "true" }]] as const) {
+      const s = slow(), w = world({}, s.m); s.go();
+      await w.run(["run", "hi", "--json", ...args], undefined, env);
+      expect(s.asked()).toBe(1);
+      expect(await learned(w)).toBe(true);
+    }
+  }, 60000);
+  test.skipIf(!POSIX)("closing the chat does not cut it off", async () => {
+    const s = slow(), w = world({}, s.m), t = w.tty(["chat"]); open.push(t.kill);
+    await t.see("›"); t.type("hi\r"); await t.see("Hello there.");
+    await until(() => s.asked());
+    t.type("/exit\r"); await t.exited;
+    s.go();
+    await until(() => learned(w));
+  }, 60000);
+});
+
 describe("loops", () => {
   const check = { "check.ts": 'const n = (await Bun.file("n.txt").text()).length; console.log("length", n); process.exit(n >= 3 ? 0 : 1)', "n.txt": "" };
   test("rounds go on, each with a clear head, until the command passes", async () => {

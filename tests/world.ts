@@ -9,7 +9,7 @@ export type Body = { model: string; messages: any[]; tools?: any[]; stream?: boo
 type Step = Reply | ((b: Body) => Reply | Promise<Reply>);
 
 /** Speaks the OpenAI protocol, streamed or not. Calls without tools (summaries, learning) do not use up a step. */
-export function fakeModel(steps: Step[] = [], plain: (b: Body) => string = () => "{}") {
+export function fakeModel(steps: Step[] = [], plain: (b: Body) => string | Promise<string> = () => "{}") {
   const calls: Body[] = [];
   const me = { steps, plain, calls, url: "", stop: () => server.stop(true) };
   let n = 0;
@@ -17,7 +17,7 @@ export function fakeModel(steps: Step[] = [], plain: (b: Body) => string = () =>
     if (!req.url.endsWith("/chat/completions")) return Response.json({ data: [{ id: "one" }, { id: "two" }] });
     const b = (await req.json()) as Body;
     let r: Reply;
-    if (!b.tools?.length) r = { text: me.plain(b) };
+    if (!b.tools?.length) r = { text: await me.plain(b) };
     else { calls.push(structuredClone(b)); const s = me.steps.length > 1 ? me.steps.shift()! : me.steps[0] ?? { text: "done" }; r = typeof s === "function" ? await s(b) : s; }
     if (r.wait) await Bun.sleep(r.wait);
     if (r.status) return Response.json({ error: { message: "the fake server is ill" } }, { status: r.status });

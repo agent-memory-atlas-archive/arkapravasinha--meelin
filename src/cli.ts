@@ -24,6 +24,7 @@ import { getSpec, listSpecs, type Spec } from "./spec";
 import { recall, remember, listMemories, forget, formatMemories, reflectPending, exportMemoryMd } from "./brain";
 import { createTask, listTasks, getTask, updateTask, listComments } from "./tasks";
 import { drain } from "./orchestrator";
+import { learnLater, learnsNow } from "./learnlater";
 import { listApprovals, resolveApproval, personOnly } from "./approvals";
 import { listForged, setToolStatus, rollbackTool, moveTool, moveSkill, toolSource, listSkills, type Home } from "./forge";
 import { PRESETS, detectProviders } from "./presets";
@@ -63,7 +64,7 @@ ${c.b("Workspaces & brains")}
 
 ${c.b("Work")}
   meelin                          interactive chat in this repo (alias: chat)
-  meelin run "<prompt>" [--role coder|planner|reviewer] [--plan] [--continue] [--image a.png] [--json|--stream-json]
+  meelin run "<prompt>" [--role coder|planner|reviewer] [--plan] [--continue] [--image a.png] [--json|--stream-json] [--learn-now]
   meelin chat --continue          go on with the last chat (chats: list · --resume <number>)
   meelin status                   what needs you, and what is going on
   meelin undo | redo [id]         take back the file changes of a request
@@ -106,7 +107,7 @@ ${c.b("Integrations")}
 `;
 
 /** Flags that never take the next word as their value. */
-const SWITCHES = new Set(["json", "stream-json", "plan", "continue", "draft"]);
+const SWITCHES = new Set(["json", "stream-json", "plan", "continue", "draft", "learn-now", "background"]);
 
 function flags(argv: string[]) {
   const pos: string[] = [], f: Record<string, string | boolean> = {};
@@ -339,7 +340,7 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
     history = r.messages.slice(1).filter((m) => m.role !== "system");
     // A run that was stopped or failed can end on a tool result. Close that turn, or the next message would count as part of it.
     if (r.status === "error" && history.at(-1)?.role !== "assistant") history.push({ role: "assistant", content: `(stopped: ${r.error})` });
-    reflectPending(ctx).catch(() => {});
+    void learnLater(ctx, false);
     if (plan && r.status === "ok" && tty && !waitingFor) {
       if (await confirmTty("Carry out this plan?", undefined, "the plan is ready")) waitingFor = "Yes, carry out this plan.";
       else console.log(c.d("Nothing was changed. Say what should be different, or go on with something else."));
@@ -347,7 +348,6 @@ async function chatRepl(ctx: Ctx, role: string, resume?: string) {
   }
   release();
   const own = rl; rl = null; own?.close();
-  // Learning may still run in the background. It is not lost: sessions without it are picked up next time.
   if (tty) process.exit(0);
 }
 
@@ -534,7 +534,7 @@ async function main() {
       for (const p of got.problems) console.error(c.y(`! ${p}`));
       const o: HereOpts = { prompt: got.prompt, images, role: (f.role as any) ?? "default", plan: !!f.plan, history: old?.messages, threadId: old?.thread ?? newThread() };
       const r = f.json || f["stream-json"] ? await runJson(ctx, o, !!f["stream-json"]) : await runHere(ctx, o);
-      await reflectPending(ctx).catch(() => {});
+      await learnLater(ctx, learnsNow(f["learn-now"]));
       process.exitCode = r.status === "error" ? 1 : 0;
       return;
     }
@@ -549,7 +549,7 @@ async function main() {
       const r = await inTerminal((t) => L.runLoop(ctx, { ...t, goal: pos.join(" "), until: typeof f.until === "string" ? f.until : undefined, max: f.max ? +f.max : undefined, budget: f.budget ? +f.budget : undefined }));
       console.log(`\n${r.status === "done" ? c.g("✓ done") : c.y("■ stopped")}: ${r.note}${r.cost ? c.d(` · ${money(r.cost)}`) : ""}`);
       process.exitCode = r.status === "done" ? 0 : 1;
-      return;
+      return learnLater(ctx);
     }
     case "spec": {
       const S = await import("./spec"), [sub = "ls", ...a] = pos;
@@ -566,11 +566,11 @@ async function main() {
       const s = await inTerminal((t) => run(ctx, a[0], t));
       console.log(`\n${show(s, sub === "plan")}${sub === "plan" ? "" : `\n\n${s.state === "built" ? c.g("✓") : c.r("✗")} ${s.verdicts.filter((v) => v.ok).length} of ${s.requirements.length} requirements met`}`);
       process.exitCode = sub !== "plan" && s.state !== "built" ? 1 : 0;
-      return;
+      return learnLater(ctx);
     }
     case "pr": {
       const P = await import("./pr"), sub = /^\d+$/.test(pos[0] ?? "") ? "view" : pos[0] ?? "view", n = pos.map(Number).find((x) => x > 0);
-      if (sub === "fix") { const r = await runHere(ctx, { prompt: P.fixPrompt(n), role: "coder", threadId: newThread() }); process.exitCode = r.status === "error" ? 1 : 0; return; }
+      if (sub === "fix") { const r = await runHere(ctx, { prompt: P.fixPrompt(n), role: "coder", threadId: newThread() }); process.exitCode = r.status === "error" ? 1 : 0; return learnLater(ctx); }
       return console.log((await P.readPr({ cwd: ctx.root }, sub, n)).replace(/^<untrusted-github-content>\n|\n<\/untrusted-github-content>[\s\S]*$/g, ""));
     }
     case "status": {
@@ -708,7 +708,7 @@ async function main() {
       if (f.all) return studyAll(ctx, (r) => console.log(`studied ${r.folders.length} folders, ${r.histories.length} histories, +${r.memories} memories${r.failed ? ` · ${r.failed} failed, retried later` : ""}${r.done ? " · done" : ""}`));
       return console.log(JSON.stringify(await studyTick(ctx), null, 2));
     }
-    case "reflect": return console.log(await reflectPending(ctx, { force: true }));
+    case "reflect": if (f.background) return void (await reflectPending(ctx)); return console.log(await reflectPending(ctx, { force: true }));
     case "evolve": return console.log(JSON.stringify({ evolve: await evolve(ctx), trajectory: analyzeTrajectories(ctx).actions }, null, 2));
     case "forge": {
       const [sub, name] = pos;
@@ -901,7 +901,7 @@ async function main() {
       // Bare text = one-shot run: `meelin fix the flaky test`
       if (cmd && !cmd.startsWith("-")) {
         const result = await runHere(ctx, { prompt: [cmd, ...rest].join(" ") });
-        await reflectPending(ctx).catch(() => {});
+        await learnLater(ctx);
         if (result.status === "error") process.exitCode = 1;
         return;
       }

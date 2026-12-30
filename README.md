@@ -290,7 +290,7 @@ Presets: Anthropic, OpenAI, **OmniRoute**, **Ollama**, LM Studio, vLLM, OpenRout
 <details>
 <summary><b>Scripts, editors and pull requests</b></summary>
 
-- **Scripts:** `meelin run "…" --json` prints one object with the answer, changed files, tokens and cost. `--stream-json` prints every event. `git diff | meelin run "Review this" -` reads more from standard input. Nobody can be asked there, so steps that need a yes are declined.
+- **Scripts:** `meelin run "…" --json` prints one object with the answer, changed files, tokens and cost. `--stream-json` prints every event. `git diff | meelin run "Review this" -` reads more from standard input. Nobody can be asked there, so steps that need a yes are declined. Learning goes on in the background after the answer. On build machines (`CI` is set) or with `--learn-now`, the command waits for it.
 - **Editors:** let your editor start `meelin acp`. In Zed, for example: `"agent_servers": { "Meelin": { "type": "custom", "command": "meelin", "args": ["acp"] } }`. Approvals are asked in the editor.
 - **Pull requests:** `meelin pr checks` and `meelin pr comments` read them, `meelin pr fix 12` works on failed checks and review comments and commits nothing. An agent can open a pull request only after you say yes. This needs GitHub's `gh`.
 - **Web search:** set `BRAVE_API_KEY` or `TAVILY_API_KEY`, or use your own SearXNG server (`web.engine`, `web.url`). Without one, agents have no web search.
