@@ -132,7 +132,7 @@ export function learnAffinity(ctx: Ctx, prompt: string, filesEdited: string[], f
       for (const f of filesEdited) up.run(t, f, success ? 1.0 : -0.3);
       for (const f of filesRead) if (!filesEdited.includes(f)) up.run(t, f, success ? 0.3 : 0);
     }
-  })();
+  }).immediate();
 }
 
 export function formatHits(hits: Hit[]): string {

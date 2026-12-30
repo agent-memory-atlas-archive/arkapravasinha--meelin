@@ -3,11 +3,13 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Ctx } from "./config";
 
+/** Several Meelin processes share one brain (chat, dashboard, learning): wait for each other instead of failing. */
+export const WAIT = "PRAGMA busy_timeout=5000";
+
 const SCHEMA = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA foreign_keys=ON;
-PRAGMA busy_timeout=5000;
 
 -- Everything searchable: code chunks, jira issues, emails, meetings, session summaries.
 CREATE TABLE IF NOT EXISTS docs (
@@ -246,7 +248,11 @@ export function openDbAt(path: string): Database {
   let db = cache.get(path);
   if (db) return db;
   db = new Database(path, { create: true });
-  db.exec(SCHEMA);
+  db.exec(WAIT); // before anything else: every step below can meet another process that is writing
+  // SQLite does not wait when two processes switch a new file to WAL at once, so try again here.
+  for (const end = Date.now() + 5000; ; Bun.sleepSync(10 + Math.random() * 40)) {
+    try { db.exec(SCHEMA); break; } catch (e: any) { if (!/locked|busy/i.test(`${e?.message} ${e?.code}`) || Date.now() > end) { db.close(); throw e; } }
+  }
   for (const m of ["ALTER TABLE sessions ADD COLUMN tokens_cached INTEGER DEFAULT 0", "ALTER TABLE graph_refs ADD COLUMN recv TEXT", "ALTER TABLE forged_tools ADD COLUMN candidate TEXT", "ALTER TABLE sessions ADD COLUMN thread TEXT", "ALTER TABLE sessions ADD COLUMN cost REAL", "CREATE INDEX IF NOT EXISTS sessions_thread ON sessions(thread)"]) { try { db.exec(m); } catch {} } // additive migrations
   cache.set(path, db);
   return db;

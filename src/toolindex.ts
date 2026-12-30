@@ -41,7 +41,7 @@ export async function syncToolIndex(ctx: Ctx) {
       db.query("INSERT INTO docs(kind, source, title, symbol, body, hash) VALUES (?,?,?,?,?,?)").run(d.kind, d.title, d.title, d.title, d.body, hash);
     }
     for (const [key, h] of have) if (!want.has(key)) db.query("DELETE FROM docs WHERE id=?").run(h.id);
-  })();
+  }).immediate();
   await embedMissing(ctx).catch(() => 0);
 }
 

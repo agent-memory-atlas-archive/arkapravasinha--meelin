@@ -142,11 +142,11 @@ export async function indexCode(ctx: Ctx, opts: { embed?: boolean } = {}): Promi
       upSrc.run(f.path, f.hash, f.mtime);
       changed++;
     }
-  })();
+  }).immediate();
   let removed = 0;
   db.transaction(() => {
     for (const k of known.keys()) if (!present.has(k)) { delDocs.run(k); delSrc.run(k); removed++; }
-  })();
+  }).immediate();
   let graph: IndexStats["graph"];
   try { graph = (await import("./codegraph")).syncGraph(ctx); } catch {} // structural graph; never blocks text indexing
   // The text index is already saved; an embedder that is down must not fail it (retried on the next run).
@@ -170,7 +170,7 @@ export async function embedMissing(ctx: Ctx, batch = 64) {
     if (!rows.length) break;
     const vecs = await embed(ctx, rows.map((r) => `${r.source} ${r.symbol ?? ""}\n${r.body}`.slice(0, 6000)));
     if (!vecs) break;
-    db.transaction(() => rows.forEach((r, i) => up.run(new Uint8Array(vecs[i].buffer), r.id)))();
+    db.transaction(() => rows.forEach((r, i) => up.run(new Uint8Array(vecs[i].buffer), r.id))).immediate();
     n += rows.length;
   }
   return n;

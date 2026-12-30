@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadCtx, type Ctx } from "./config";
-import { openDb, openDbAt, brainPath, emit, kvGet, kvSet } from "./db";
+import { WAIT, openDb, openDbAt, brainPath, emit, kvGet, kvSet } from "./db";
 import { findWorkspace } from "./workspaces";
 import { chatJson, resolveModel } from "./providers";
 import { terms, learnAffinity } from "./search";
@@ -114,7 +114,7 @@ const roDbs = new Map<string, Database>();
 function brainDb(ref: BrainRef): Database {
   if (ref.writable) return openDbAt(ref.path);
   let db = roDbs.get(ref.path);
-  if (!db) { db = new Database(ref.path, { readonly: true }); roDbs.set(ref.path, db); }
+  if (!db) { db = new Database(ref.path, { readonly: true }); db.exec(WAIT); roDbs.set(ref.path, db); }
   return db;
 }
 
@@ -288,7 +288,7 @@ export function linkMemory(ctx: Ctx, id: number) {
     if (m.origin?.startsWith("session:")) {
       for (const r of db.query("SELECT id FROM memories WHERE origin=? AND id!=? LIMIT 8").all(m.origin, id) as any[]) add.run(id, r.id, "session", 0.4);
     }
-  })();
+  }).immediate();
 }
 
 export function neighbours(ctx: Ctx, id: number): { id: number; kind: string; weight: number; dir: "out" | "in" }[] {

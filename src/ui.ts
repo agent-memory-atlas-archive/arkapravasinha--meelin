@@ -10,7 +10,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Ctx } from "./config";
-import { openDb, emit, kvGet, kvSet, brainPath } from "./db";
+import { WAIT, openDb, emit, kvGet, kvSet, brainPath } from "./db";
 
 /**
  * Design kit for agent-generated HTML panels. Injected into every sandboxed iframe so generated UI inherits
@@ -61,7 +61,7 @@ export function safeQuery(ctx: Ctx, sql: string, limit = 500): any[] {
   if (/\b(attach|pragma|load_extension|insert|update|delete|drop|alter|create|replace|vacuum)\b/i.test(s)) throw new Error("Statement not allowed");
   const path = brainPath(ctx);
   let ro = roConns.get(path);
-  if (!ro) { openDb(ctx); ro = new Database(path, { readonly: true }); roConns.set(path, ro); }
+  if (!ro) { openDb(ctx); ro = new Database(path, { readonly: true }); ro.exec(WAIT); roConns.set(path, ro); }
   return ro.query(`SELECT * FROM (${s}) LIMIT ${limit}`).all();
 }
 

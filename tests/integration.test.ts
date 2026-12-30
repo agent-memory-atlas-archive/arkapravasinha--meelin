@@ -135,6 +135,13 @@ describe("learning", () => {
     await until(() => learned(w));
     expect(s.asked()).toBe(1);
   }, 60000);
+  test("commands that run at the same time wait for each other", async () => {
+    const m = model([{ text: "Hi." }]), w = world({}, m);
+    for (let i = 0; i < 4; i++) {
+      const all = await Promise.all([...Array(4)].flatMap(() => [w.run(["run", "hello", "--json"], undefined, { CI: "" }), w.run(["chats"])]));
+      expect(all.filter((r) => r.code).map((r) => r.err)).toEqual([]);
+    }
+  }, 60000);
   test("--learn-now and build machines wait for it", async () => {
     for (const [args, env] of [[["--learn-now"], { CI: "" }], [[], { CI: "true" }]] as const) {
       const s = slow(), w = world({}, s.m); s.go();

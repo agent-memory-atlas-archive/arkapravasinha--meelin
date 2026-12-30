@@ -470,7 +470,7 @@ export function syncGraph(ctx: Ctx, root = ctx.root): GraphStats {
   const t0 = performance.now();
   const db = openDb(ctx);
   if (kvGet(db, "graph.version") !== GRAPH_VERSION) {
-    db.transaction(() => { for (const t of GRAPH_TABLES) db.exec(`DELETE FROM ${t}`); kvSet(db, "graph.version", GRAPH_VERSION); })();
+    db.transaction(() => { for (const t of GRAPH_TABLES) db.exec(`DELETE FROM ${t}`); kvSet(db, "graph.version", GRAPH_VERSION); }).immediate();
   }
   const files = listFilesAt(root, ctx.config.index.ignore).filter((f) => langOf(f));
   const known = new Map<string, { mtime: number; hash: string }>();
@@ -510,10 +510,10 @@ export function syncGraph(ctx: Ctx, root = ctx.root): GraphStats {
       upFile.run(root, w.path, w.mtime, w.hash, langOf(w.path));
     }
     for (const k of known.keys()) if (!present.has(k)) { for (const d of del) d.run(root, k); delFile.run(root, k); removed++; }
-  })();
+  }).immediate();
   // forget graphs of worktrees that no longer exist
   if (root === ctx.root) for (const r of db.query("SELECT DISTINCT root FROM graph_files WHERE root<>?").all(root) as any[])
-    if (!existsSync(r.root)) db.transaction(() => { for (const t of GRAPH_TABLES) db.query(`DELETE FROM ${t} WHERE root=?`).run(r.root); })();
+    if (!existsSync(r.root)) db.transaction(() => { for (const t of GRAPH_TABLES) db.query(`DELETE FROM ${t} WHERE root=?`).run(r.root); }).immediate();
   return { files: present.size, parsed, removed, defs, ms: Math.round(performance.now() - t0) };
 }
 
